@@ -1,10 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { closeSession, saveWord, syncSession } from "@/app/actions";
-import { AWL_SOURCE, emptyWord, isReviewDay, PARTS_OF_SPEECH, type Session, type WordInput } from "@/lib/model";
+import { AWL_SOURCE, emptyWord, isReviewDay, PARTS_OF_SPEECH, type LearningDraft, type Session, type WordInput } from "@/lib/model";
+import { useLocalDate } from "@/lib/use-local-date";
+import { learningState, saveLearningWord, finishLearning } from "@/features/learning/actions";
+import type { LearningState } from "@/features/learning/contracts";
+import { LearningWizard } from "@/features/learning/wizard";
+import { learningStep, removeConsumedWord } from "@/features/learning/workflow";
 import { ReviewPanel } from "./review-panel";
 import { completePractice, refreshPracticeSession } from "@/app/review-actions";
 import type { ReviewState } from "@/lib/reviews";
@@ -15,6 +20,9 @@ type LocalCopy = { session: Session; savedAt: number };
 export function SessionEditor({ initial, savedIds }: { initial: Session; savedIds: string[] }) {
   const router = useRouter();
   const [reviews, setReviews] = useState<ReviewState | null>(null);
+  const [learning, setLearning] = useState<LearningState | null>(null);
+  const date = useLocalDate();
+  const [exceptionalDate, setExceptionalDate] = useState<string | null>(null);
   const [session, setSession] = useState(initial);
   const current = useRef(initial);
   const ownsEditor = useRef(false);
@@ -33,6 +41,16 @@ export function SessionEditor({ initial, savedIds }: { initial: Session; savedId
   const queue = useRef(Promise.resolve());
   const debounce = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const conflict = useRef(false);
+  const actualIds = learning?.words.map(w => w.id) ?? savedIds;
+  const refreshLearning = useCallback(async () => {
+    if (initial.session_type !== "learning") return;
+    try { setLearning(await learningState(initial.id)); }
+    catch { setError("Saved learning evidence is unavailable. Reconnect and refresh; no completion or assessment is assumed."); }
+  }, [initial.id, initial.session_type]);
+  useEffect(() => { void refreshLearning(); }, [refreshLearning, date]);
+  useEffect(() => {
+    if (date && (session.draft.learning?.exceptional_date === date || (initial.local_date === date && initial.exceptional_learning))) setExceptionalDate(date);
+  }, [date, session.draft.learning?.exceptional_date, initial.local_date, initial.exceptional_learning]);
 
   function persist(next: Session) {
     if (!ownsEditor.current) return;
@@ -54,6 +72,7 @@ export function SessionEditor({ initial, savedIds }: { initial: Session; savedId
         } else {
           persist({ ...current.current, version: result.version! });
           setMessage("Draft synced to Supabase"); setError("");
+          await refreshLearning();
         }
       } catch { setMessage("Cloud sync pending"); setError("Connection interrupted. Your draft is kept on this browser. Retry sync when connected."); }
     });
@@ -82,17 +101,18 @@ export function SessionEditor({ initial, savedIds }: { initial: Session; savedId
     const controller = new AbortController();
     let release: (() => void) | undefined;
     async function initialize() {
-      let recovered = { ...initial, draft: { ...emptyWord(), ...initial.draft } };
+      let recovered = { ...initial, draft: { ...emptyWord(), ...removeConsumedWord(initial.draft, savedIds) } };
       try {
         const raw = localStorage.getItem(storageKey);
         if (raw) {
           const local = JSON.parse(raw) as LocalCopy;
           if (local.session?.id === initial.id && local.session.user_id === initial.user_id && validIntervals(local.session.intervals) && local.session.draft && typeof local.session.draft === "object") {
             if (savedIds.includes(String(local.session.draft.id))) {
-              recovered = { ...initial, draft: emptyWord() };
+              recovered = { ...initial, draft: { ...emptyWord(), ...removeConsumedWord(initial.draft, savedIds) } };
               localStorage.removeItem(`${storageKey}:recovery`);
             } else if (local.session.version === initial.version) {
-              recovered = { ...local.session, version: initial.version, draft: { ...emptyWord(), ...local.session.draft } };
+              recovered = { ...initial, intervals: local.session.intervals, chosen_words: [1, 2, 3].includes(local.session.chosen_words) ? local.session.chosen_words : initial.chosen_words,
+                exceptional_learning: local.session.exceptional_learning, draft: { ...emptyWord(), ...removeConsumedWord(local.session.draft, savedIds) } };
             } else if (Object.values(local.session.draft).some(Boolean)) {
               localStorage.setItem(`${storageKey}:recovery`, raw);
               setRecovery(local.session);
@@ -148,6 +168,10 @@ export function SessionEditor({ initial, savedIds }: { initial: Session; savedId
     persist({ ...current.current, draft: { ...current.current.draft, stage } });
     scheduleSync();
   }
+  function changeLearning(patch: Partial<LearningDraft>) {
+    persist({ ...current.current, draft: { ...current.current.draft, learning: { ...current.current.draft.learning, ...patch } } });
+    scheduleSync();
+  }
   async function closeUnfinished() {
     if (!ownsEditor.current || busyRef.current || recovery) return;
     busyRef.current = true;
@@ -172,6 +196,12 @@ export function SessionEditor({ initial, savedIds }: { initial: Session; savedId
   }
   async function save(event: React.FormEvent) {
     event.preventDefault();
+    if (current.current.session_type === "learning") {
+      const wordId = current.current.draft.id;
+      const ok = await runReview(s => saveLearningWord(s.id, s.version, s.draft, s.intervals, Intl.DateTimeFormat().resolvedOptions().timeZone, exceptionalDate === date));
+      if (ok && wordId) { changeLearning({ focus_word: wordId, end_step: "paragraph" }); setWriting(false); }
+      return;
+    }
     if (busyRef.current) return;
     busyRef.current = true;
     runningRef.current = false; setRunning(false);
@@ -187,7 +217,7 @@ export function SessionEditor({ initial, savedIds }: { initial: Session; savedId
     } catch { setError("Save could not be confirmed. Your original draft is kept. Retry safely; the same word won’t be inserted twice."); }
     finally { busyRef.current = false; setBusy(false); }
   }
-  async function runReview(operation: (snapshot: Session) => Promise<{ error?: string }>): Promise<boolean> {
+  async function runReview(operation: (snapshot: Session) => Promise<{ error?: string; reloadDraft?: boolean }>): Promise<boolean> {
     if (!ownsEditor.current || busyRef.current || recovery || conflict.current) return false;
     busyRef.current = true; setBusy(true); runningRef.current = false; setRunning(false);
     clearTimeout(debounce.current); await queue.current;
@@ -197,9 +227,10 @@ export function SessionEditor({ initial, savedIds }: { initial: Session; savedId
       if (synced.error) { setError(synced.error); return false; }
       persist({ ...current.current, version: synced.version! });
       const result = await operation(current.current);
-      if (result.error) { setError(result.error); return false; }
+      if (result.error) { setError(result.error); if (result.error.includes("changed elsewhere")) conflict.current = true; await refreshLearning(); return false; }
       const fresh = await refreshPracticeSession(s.id);
-      persist({ ...current.current, version: fresh.version }); setError(""); setMessage("Practice saved; timer paused");
+      persist({ ...current.current, version: fresh.version, ...(result.reloadDraft ? { draft: { ...emptyWord(), ...fresh.draft } } : {}) });
+      await refreshLearning(); setError(""); setMessage("Practice saved; timer paused");
       return true;
     } catch { setError("Save could not be confirmed. Your local work is kept. Reload to recover the saved first attempt before continuing."); return false; }
     finally { busyRef.current = false; setBusy(false); }
@@ -212,26 +243,38 @@ export function SessionEditor({ initial, savedIds }: { initial: Session; savedId
       router.push("/session?completed=1"); router.refresh();
     }
   }
+  async function finishRegular() {
+    const ok = await runReview(s => finishLearning(s.id, s.version, s.intervals, Intl.DateTimeFormat().resolvedOptions().timeZone));
+    if (ok) {
+      ownsEditor.current = false;
+      localStorage.removeItem(storageKey); localStorage.removeItem(`${storageKey}:recovery`);
+      router.push("/session?completed=1"); router.refresh();
+    }
+  }
   const word = session.draft;
-  const atWordLimit = savedIds.length >= session.chosen_words;
+  const atWordLimit = actualIds.length >= session.chosen_words;
   const reviewsCleared = Boolean(reviews && reviews.queue.length === 0 && reviews.attempts.every(a => a.review_feedback.length));
-  const canLearn = (session.session_type === "MVD" && session.mvd_path === "learn") || (session.session_type === "learning" && !isReviewDay(word.learn_date ?? session.local_date)) || session.exceptional_learning;
+  const canLearn = (session.session_type === "MVD" && session.mvd_path === "learn") || (session.session_type === "learning" && date && (!isReviewDay(date) || exceptionalDate === date));
+  const regularStep = learning && learningStep(learning.words, session.chosen_words, session.draft.learning);
+  const acquire = session.session_type !== "learning" || regularStep?.step === "acquire";
   const input = (field: keyof WordInput, label: string, required = false, multiline = false) => <label key={field}>{label}{!required && <span className="optional">optional</span>}{multiline ? <textarea aria-label={label} rows={3} value={word[field] ?? ""} maxLength={5000} required={required} onChange={e => change(field, e.target.value)} /> : <input aria-label={label} value={word[field] ?? ""} maxLength={field === "target" ? 100 : 5000} type={field === "learn_date" ? "date" : field === "source_url" ? "url" : "text"} required={required} onChange={e => change(field, e.target.value)} />}</label>;
   return <>
     <div className="session-layout"><aside className="session-aside"><section className="card timer-card"><span className="eyebrow">ACTIVE STUDY TIME</span><div className="stopwatch" role="timer" aria-label="Active study time">{formatTime(activeMilliseconds(session.intervals))}</div><span className={`timer-status ${running ? "is-running" : ""}`}><i />{running ? "Focus time" : "Paused"}</span><button className="button secondary" disabled={locked || busy} onClick={running ? pause : resume}>{running ? "Pause stopwatch" : "Resume stopwatch"}</button><p className="fine-print">Pauses, hidden tabs, offline time, and time away after reload are excluded. Recovery always starts paused.</p></section><section className="card"><span className="eyebrow">{session.session_type === "MVD" ? "MVD - LIGHT DAY" : "KEEP THE PLAN SIMPLE"}</span><h3>Plan: 2 words / learning day</h3><p>Sunday–Thursday. A one-off choice keeps the plan unchanged.</p>
-      {(session.session_type === "learning" || session.exceptional_learning || session.mvd_path === "learn") ? <label>Words to work on this session<select value={session.chosen_words} disabled={locked || busy || session.session_type === "MVD"} onChange={e => { persist({ ...current.current, chosen_words: Number(e.target.value) }); scheduleSync(); }}>{[1, 2, 3].map(n => <option key={n} value={n} disabled={n < savedIds.length}>{n} {n === 1 ? "word" : "words"}</option>)}</select></label> : <p>No new words planned in this {session.session_type === "MVD" ? "MVD" : "review session"}.</p>}
-      <p className="fine-print">Saved in this draft: {savedIds.length}. {session.session_type === "learning" ? "Learning remains unfinished until feedback and quick recall are available." : "Practice completion requires recorded evidence."}</p></section><p className="fine-print" role="status">{message}</p><button className="text-button" disabled={locked || busy} onClick={() => void sync()}>Retry draft sync</button></aside>
+      {(session.session_type === "learning" || session.mvd_path === "learn") ? <label>Words to work on this session<select aria-label="Words to work on this session" value={session.chosen_words} disabled={locked || busy || Boolean(recovery) || session.session_type === "MVD"} onChange={e => { persist({ ...current.current, chosen_words: Number(e.target.value) }); scheduleSync(); }}>{[1, 2, 3].map(n => <option key={n} value={n} disabled={n < actualIds.length}>{n} {n === 1 ? "word" : "words"}</option>)}</select></label> : <p>No new words planned in this {session.session_type === "MVD" ? "MVD" : "review session"}.</p>}
+      <p className="fine-print">Saved in this draft: {actualIds.length}. {session.session_type === "learning" ? "Finish feedback and quick recall for every saved word." : "Practice completion requires recorded evidence."}</p></section><p className="fine-print" role="status">{message}</p><button className="text-button" disabled={locked || busy} onClick={() => void sync()}>Retry draft sync</button></aside>
     <section className="card word-entry">
       {locked ? <p className="notice" role="status">{message}</p> : <>
         {recovery && <div className="notice"><p>A local draft differs from the cloud copy. Your local copy is kept separately. Restore it only if it is the work you want to continue.</p><button className="text-button" disabled={busy} onClick={() => { persist({ ...current.current, draft: recovery.draft, intervals: recovery.intervals }); setWriting(recovery.draft.stage === "sentence"); setRecovery(null); localStorage.removeItem(`${storageKey}:recovery`); conflict.current = false; scheduleSync(); }}>Restore local work</button><button className="text-button" onClick={() => { localStorage.removeItem(`${storageKey}:recovery`); setRecovery(null); }}>Keep cloud copy</button></div>}
         <ReviewPanel session={session} disabled={locked || busy || Boolean(recovery)} run={runReview} draft={review => { persist({ ...current.current, draft: { ...current.current.draft, review } }); scheduleSync(); }} onState={setReviews} />
-        {atWordLimit && <div className="notice"><strong>Selected word count reached: {savedIds.length}/{session.chosen_words}.</strong><p>Increase the selection up to 3 to add another word, or close this unfinished session. Reaching this count does not complete the approved routine.</p></div>}
-        {session.session_type === "MVD" && session.mvd_path !== "learn" ? null : !reviewsCleared ? <p className="notice">Finish due reviews and check their answers before entering new words.</p> : !canLearn ? <div className="stack"><span className="eyebrow">REVIEW-ONLY SESSION</span><h2>Today is for retrieval.</h2><p>Complete retrieval above, then finish the review session below. No new words are planned today.</p><button className="button secondary" disabled={busy} onClick={() => { persist({ ...current.current, exceptional_learning: true }); scheduleSync(); }}>Choose exceptional new-word study</button></div> : <form onSubmit={save}>
-          <fieldset disabled={busy} className="stack"><div className="section-heading"><div><span className="eyebrow">{writing ? "02 / INDEPENDENT PRODUCTION" : "01 / UNDERSTAND YOUR WORD"}</span><h2>{writing ? "Make it your own." : "One word, understood well."}</h2></div><span className="pill neutral">Draft</span></div>
+        {session.session_type === "learning" && <LearningWizard session={session} evidence={learning} disabled={locked || busy || Boolean(recovery)} change={changeLearning} refresh={refreshLearning} prepareCoach={() => runReview(async () => ({}))} run={runReview} finish={finishRegular} />}
+        {atWordLimit && <div className="notice"><strong>Selected word count reached: {actualIds.length}/{session.chosen_words}.</strong><p>Complete the remaining learner steps, or explicitly increase the selection up to 3. The daily plan stays two words.</p></div>}
+        {acquire && (session.session_type === "MVD" && session.mvd_path !== "learn" ? null : !reviewsCleared ? <p className="notice">Finish due reviews and check their answers before entering new words.</p> : !canLearn ? <div className="stack"><span className="eyebrow">REVIEW-ONLY DAY</span><h2>Today is for retrieval.</h2>{session.session_type === "learning" ? <label className="checkbox"><input type="checkbox" disabled={busy || Boolean(recovery)} checked={exceptionalDate === date} onChange={e => { setExceptionalDate(e.target.checked ? date : null); changeLearning({ exceptional_date: e.target.checked ? date : null }); }} /> I choose exceptional new-word study today for this learning draft.</label> : <p>Finish this review session or explicitly close it unfinished below. Then start a separate regular routine with current-day exceptional consent. This review draft will not be converted into learning.</p>}</div> : <form onSubmit={save}>
+          {session.session_type === "learning" && date && word.learn_date !== date && <p className="notice">This unsaved word still has a different learning date. Confirm today without changing any saved word.<button type="button" className="text-button" disabled={busy || Boolean(recovery)} onClick={() => change("learn_date", date)}>Use today&apos;s learning date ({date})</button></p>}
+          <fieldset disabled={busy || Boolean(recovery)} className="stack"><div className="section-heading"><div><span className="eyebrow">{writing ? "02 / INDEPENDENT PRODUCTION" : "01 / UNDERSTAND YOUR WORD"}</span><h2>{writing ? "Make it your own." : "One word, understood well."}</h2></div><span className="pill neutral">Draft</span></div>
             {!writing ? <>
               <p>Use <a href={AWL_SOURCE} target="_blank" rel="noreferrer">IELTS Tutors’ Academic Word List ↗</a>. Start afresh with <strong>analysis</strong>, then <strong>approach</strong>. Entry is manual; AWL order is not automatically validated.</p>
               <div className="form-grid">{input("target", "Target word", true)}{input("learn_date", "Learning date", true)}</div>
-              <div className="form-grid">{input("meaning", "Primary meaning", true, true)}<label>Part of speech<select value={word.part_of_speech ?? "noun"} onChange={e => change("part_of_speech", e.target.value)}>{PARTS_OF_SPEECH.map(p => <option key={p}>{p}</option>)}</select></label></div>
+              <div className="form-grid">{input("meaning", "Primary meaning", true, true)}<label>Part of speech<select aria-label="Part of speech" value={word.part_of_speech ?? "noun"} onChange={e => change("part_of_speech", e.target.value)}>{PARTS_OF_SPEECH.map(p => <option key={p}>{p}</option>)}</select></label></div>
               <div className="notice"><strong>Listen, say, try again.</strong><p>Listen to pronunciation at your source, say the word aloud, then try without audio. Pronunciation is not assessed here.</p></div>
               {input("source_example", "One source example", true, true)}{input("source_url", "Source attribution / URL", true)}{input("context", "Useful phrase or context")}
               <div className="form-grid">{input("word_family", "One useful word-family form")}{input("synonym", "One synonym + usage difference")}</div>
@@ -240,15 +283,15 @@ export function SessionEditor({ initial, savedIds }: { initial: Session; savedId
               <div className="target-prompt"><span className="eyebrow">YOUR TARGET WORD</span><strong>{word.target}</strong></div>
               <p>Your definition and source example are hidden. Write one original sentence from your own life, using only the target word. Keep it yours, even if it has mistakes.</p>
               {input("first_sentence", "My first sentence", true, true)}
-              <p className="fine-print">Saved exactly as written, including spacing and mistakes. It cannot be overwritten later. Feedback and self-correction are coming in the next slice.</p>
-              <button className="button" disabled={busy || atWordLimit}>{busy ? "Saving to Supabase…" : "Save word to My Words →"}</button><button type="button" className="text-button" onClick={() => changeStage("notes")}>Back to my notes</button>
+              <p className="fine-print">Saved exactly as written, including spacing and mistakes. It cannot be overwritten later. {session.session_type === "learning" ? "Continue here into persisted Day 0 feedback after saving." : "MVD completion does not require AI feedback."}</p>
+              <button className="button" disabled={busy || atWordLimit || (session.session_type === "learning" && (!date || word.learn_date !== date))}>{busy ? "Saving to Supabase…" : session.session_type === "learning" ? "Save word & continue to feedback →" : "Save word to My Words →"}</button><button type="button" className="text-button" onClick={() => changeStage("notes")}>Back to my notes</button>
             </>}
           </fieldset>
-        </form>}
+        </form>)}
       </>}
       {error && <p role="alert" className="error-message">{error}</p>}
     </section></div>
-    <div className="notice slice-note"><strong>{session.session_type === "MVD" ? "MVD practice" : session.session_type === "review" ? "Review-only practice" : "This is an unfinished learning routine."}</strong> {session.session_type === "learning" ? "Feedback and Day 0 quick recall remain for Slice 03; saving words does not complete the full routine." : "Finish only after the required practice and answer checks are recorded. Other unfinished obligations remain due."} <Link href="/words" onClick={pause}>Pause & view My Words</Link></div>
+    <div className="notice slice-note"><strong>{session.session_type === "MVD" ? "MVD practice" : session.session_type === "review" ? "Review-only practice" : "Regular learning routine"}</strong> {session.session_type === "learning" ? "Completion uses stored reviews, feedback and checked session-end practice. My Words remains available for follow-up." : "Finish only after the required practice and answer checks are recorded. Other unfinished obligations remain due."} <Link href="/words" onClick={pause}>Pause & view My Words</Link></div>
     {session.session_type !== "learning" && <section className="card section stack"><h3>Finish {session.session_type === "MVD" ? "Minimum Viable Day" : "review session"}</h3><p>Completion is checked against stored activity, with active time excluding pauses. An empty draft never qualifies.</p><button className="button" disabled={locked || busy || Boolean(recovery) || (!reviews?.qualified && !(session.mvd_path === "learn" && savedIds.length > 0))} onClick={() => void finishPractice()}>Finish {session.session_type === "MVD" ? "MVD" : "review session"}</button></section>}
     <section className="card section stack">
       <div><h3>Stop here and keep your work</h3><p>Closing stores your unsaved text and active time in read-only Session history. Saved words stay in My Words. You can then start a fresh session; this one will be marked closed unfinished.</p></div>

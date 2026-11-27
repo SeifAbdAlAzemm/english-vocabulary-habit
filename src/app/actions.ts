@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { createClient, requireLearner } from "@/lib/supabase/server";
 import { isUuid, validDate, validateWord, type Session } from "@/lib/model";
 import { validIntervals } from "@/lib/stopwatch";
+import { validLearningDraft } from "@/features/learning/workflow";
 
 export async function signIn(_: { error: string }, form: FormData) {
   const email = form.get("email");
@@ -36,6 +37,7 @@ export async function startSession(date: string, exceptional: boolean, mode = "r
 
 export async function syncSession(id: string, version: number, payload: Pick<Session, "intervals" | "draft" | "chosen_words" | "exceptional_learning">) {
   const { supabase, user } = await requireLearner();
+  if (payload?.draft && !validLearningDraft(payload.draft.learning)) return { error: "Invalid learning draft. Keep paragraph and unsaved second sentence within 5000 characters; your local copy is kept." };
   if (!isUuid(id) || !Number.isInteger(version) || !payload || !validIntervals(payload.intervals) || ![1, 2, 3].includes(payload.chosen_words) || typeof payload.exceptional_learning !== "boolean" || typeof payload.draft !== "object" || !payload.draft || JSON.stringify(payload.draft).length > 50000) return { error: "Invalid draft. Your local copy has been kept." };
   const { data, error } = await supabase.from("study_sessions").update({ intervals: payload.intervals, draft: payload.draft, chosen_words: payload.chosen_words, exceptional_learning: payload.exceptional_learning }).eq("id", id).eq("user_id", user.id).eq("status", "draft").eq("version", version).select("version").maybeSingle();
   if (error?.code === "23514" && error.message.includes("Selected count")) return { error: "Selected count cannot be below saved words. Your local draft is kept; increase the count or reload." };
@@ -46,6 +48,7 @@ export async function syncSession(id: string, version: number, payload: Pick<Ses
 
 export async function closeSession(id: string, version: number, payload: Pick<Session, "intervals" | "draft" | "chosen_words" | "exceptional_learning">) {
   const { supabase } = await requireLearner();
+  if (payload?.draft && !validLearningDraft(payload.draft.learning)) return { error: "Invalid learning draft. Nothing was closed; your local copy is kept." };
   if (!isUuid(id) || !Number.isInteger(version) || !payload || !validIntervals(payload.intervals) || ![1, 2, 3].includes(payload.chosen_words) || typeof payload.exceptional_learning !== "boolean" || !payload.draft || typeof payload.draft !== "object" || JSON.stringify(payload.draft).length > 50000) return { error: "Invalid draft. Nothing was closed; your local copy is kept." };
   const { error } = await supabase.rpc("close_study_session", {
     p_session_id: id, p_version: version, p_draft: payload.draft, p_intervals: payload.intervals,

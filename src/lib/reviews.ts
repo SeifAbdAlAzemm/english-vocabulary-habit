@@ -11,6 +11,8 @@ export type ReviewAttempt = {
   review_feedback: { actual_date: string }[];
 };
 export type ReviewState = { today: string; queue: ReviewCard[]; oldWords: { id: string; target: string; part_of_speech: string }[]; attempts: ReviewAttempt[]; qualified: boolean };
+export type ProductionStatus = "saved" | "missing" | "production_rejected" | "near_confirmation_required";
+export type ProductionOutcome = { id?: string; production_status?: ProductionStatus; error?: string };
 
 export function reviewCards(items: ReviewItem[]): ReviewCard[] {
   const cards = new Map<string, ReviewCard>();

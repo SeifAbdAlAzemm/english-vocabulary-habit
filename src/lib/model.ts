@@ -14,7 +14,16 @@ export type WordInput = {
   first_sentence: string;
 };
 export type Interval = { start: number; end: number };
-export type WordDraft = Partial<WordInput> & { stage?: "notes" | "sentence"; review?: { key: string; id: string; sentence: string } };
+export type LearningDraft = {
+  connected_paragraph?: string;
+  focus_word?: string | null;
+  end_step?: "paragraph" | "recall" | "summary";
+  second_word?: string;
+  second_sentence?: string;
+  action_timezone?: string;
+  exceptional_date?: string | null;
+};
+export type WordDraft = Partial<WordInput> & { stage?: "notes" | "sentence"; review?: { key: string; id: string; sentence: string }; learning?: LearningDraft };
 export type Session = {
   id: string;
   user_id: string;
@@ -27,6 +36,8 @@ export type Session = {
   exceptional_learning: boolean;
   status: "draft" | "closed_incomplete" | "completed";
   closed_at: string | null;
+  completion_date?: string | null;
+  completion_timezone?: string | null;
   intervals: Interval[];
   draft: WordDraft;
   version: number;

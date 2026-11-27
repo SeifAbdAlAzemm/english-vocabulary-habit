@@ -27,11 +27,11 @@ test("private pages redirect to sign-in; login works on desktop and mobile width
     await expect(page).toHaveURL(/\/login$/);
     await expect(page.getByRole("heading", { name: "Welcome back." })).toBeVisible();
   }
-  await page.screenshot({ path: "test-results/login-desktop.png", fullPage: true });
+  await page.screenshot({ path: "test-results/login-desktop.png", fullPage: true, caret: "initial" });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole("button", { name: "Sign in →" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.screenshot({ path: "test-results/login-mobile.png", fullPage: true });
+  await page.screenshot({ path: "test-results/login-mobile.png", fullPage: true, caret: "initial" });
   await page.getByRole("button", { name: "Sign in →" }).click();
   await expect(page).toHaveURL(/\/login$/);
 });
@@ -44,7 +44,7 @@ test("live learner can recover, save, close unfinished work, keep history, and s
   await page.getByLabel("Password", { exact: true }).fill(process.env.TEST_LEARNER_PASSWORD!);
   await page.getByRole("button", { name: "Sign in →" }).click();
   await expect(page.getByRole("heading", { name: /Small steps/ })).toBeVisible();
-  const exceptionalChoice = page.getByLabel("I choose exceptional new-word study today.");
+  const exceptionalChoice = page.getByRole("checkbox", { name: "I choose exceptional new-word study today.", exact: true });
   if (await exceptionalChoice.isVisible()) await exceptionalChoice.check();
   await page.getByRole("button", { name: /Start Your Routine Today|Resume your draft/ }).click();
   await expect(page).toHaveURL(/\/session$/);
@@ -52,13 +52,11 @@ test("live learner can recover, save, close unfinished work, keep history, and s
   // Close it through the real lifecycle before starting an independent fixture.
   await page.getByRole("button", { name: "Close unfinished session", exact: true }).click();
   await page.getByRole("button", { name: "Close & keep history", exact: true }).click();
-  await expect(page.getByText("No active draft. Start a new session whenever you are ready.")).toBeVisible();
-  const freshException = page.getByLabel("I choose exceptional new-word study today.");
+  await expect(page.getByRole("main").getByText("No active draft. Start a new session whenever you are ready.")).toBeVisible();
+  const freshException = page.getByRole("checkbox", { name: "I choose exceptional new-word study today.", exact: true });
   if (await freshException.isVisible()) await freshException.check();
   await page.getByRole("button", { name: "Start Your Routine Today →", exact: true }).click();
-  const reviewChoice = page.getByRole("button", { name: "Choose exceptional new-word study" });
   await checkDueReviews(page);
-  if (await reviewChoice.isVisible()) await reviewChoice.click();
   await expect(page.getByLabel("Target word", { exact: true })).toBeVisible();
   // This test adds a clearly identifiable fixture to a dedicated account; it remains saved.
   const target = `verification-${Date.now()}`;
@@ -86,8 +84,10 @@ test("live learner can recover, save, close unfinished work, keep history, and s
   const hideNotes = page.getByRole("button", { name: "Hide notes & write my sentence →" });
   if (await hideNotes.isVisible()) await hideNotes.click();
   await expect(page.getByLabel("My first sentence", { exact: true })).toHaveValue(original);
-  await page.getByRole("button", { name: "Save word to My Words →" }).click();
-  await expect(page).toHaveURL(/\/words\?saved=1$/);
+  await page.getByRole("button", { name: "Save word & continue to feedback →" }).click();
+  await expect(page.getByRole("heading", { name: `Feedback for ${target}`, exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Pause & view My Words", exact: true }).click();
+  await expect(page).toHaveURL(/\/words$/);
   await page.reload();
   await expect(page.getByRole("heading", { name: target, exact: true })).toBeVisible();
   const evidence = page.locator("article").filter({ has: page.getByRole("heading", { name: target, exact: true }) }).locator(".preserved-text").first();
@@ -95,14 +95,21 @@ test("live learner can recover, save, close unfinished work, keep history, and s
   await page.getByRole("link", { name: "Continue draft →" }).click();
   await page.getByLabel("Words to work on this session").selectOption("1");
   await expect(page.getByText("Selected word count reached: 1/1.")).toBeVisible();
-  await page.getByLabel("Target word", { exact: true }).fill("unfinished-test-word");
+  // This arbitrary dedicated-account sentence has no approved mock fixture.
+  // Do not grade it or bypass mandatory feedback to acquire another word.
+  await expect(page.getByRole("region", { name: `Day 0 Coach for ${target}`, exact: true })).toBeVisible();
+  await expect(page.getByLabel("Target word", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Close unfinished session", exact: true }).click();
   await page.getByRole("button", { name: "Close & keep history", exact: true }).click();
+  // Old history is already visible while the close action is pending. Wait for
+  // the actual lifecycle outcome before inspecting it or reloading the page.
+  await expect(page.getByRole("main").getByText("No active draft. Start a new session whenever you are ready.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Session history", exact: true })).toBeVisible();
-  await page.getByText("Preserved unfinished work · read-only", { exact: true }).first().click();
-  await expect(page.getByText("unfinished-test-word", { exact: true })).toBeVisible();
+  const closedHistory = page.getByRole("article").filter({ hasText: target });
+  await closedHistory.getByText("Preserved unfinished work · read-only", { exact: true }).click();
+  await expect(closedHistory.getByText(/Not a completed session/)).toBeVisible();
   await page.reload();
-  await expect(page.getByText("No active draft. Start a new session whenever you are ready.")).toBeVisible();
+  await expect(page.getByRole("main").getByText("No active draft. Start a new session whenever you are ready.")).toBeVisible();
   await page.getByRole("link", { name: "My Words", exact: true }).first().click();
   await expect(page.getByRole("heading", { name: target, exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Sign out" }).click();

@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { chromium, expect } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
-import { localSupabaseConfig } from "../helpers/local-supabase.mjs";
+import { disposableCoachStack } from "../helpers/disposable-coach-stack.mjs";
 import { word as fixtureWord } from "../helpers/database.mjs";
 
 const execute = promisify(execFile);
@@ -15,15 +15,13 @@ const origin = "http://localhost:3001";
 const runtimeProblem = /encountered.*unstable|uncached data|blocking-prerender-(current-time|dynamic)|next-prerender-current-time|blocked cross-origin|hydration.*failed/i;
 
 test("authenticated runtime, local calendar, Review and MVD", { timeout: 420000 }, async t => {
-  const config = await localSupabaseConfig(); // Loopback-only; hosted configuration is rejected.
+  const config = await disposableCoachStack(t); // Full current schema; original application database is never used.
   const email = `runtime-${randomUUID()}@example.test`;
   const password = `Aa9!${randomUUID()}`;
   const redact = value => [config.adminKey, config.key, email, password].reduce((text, secret) => text.split(secret).join("[redacted]"), String(value));
   const admin = createClient(config.url, config.adminKey, { auth: { persistSession: false, autoRefreshToken: false } });
   const created = await admin.auth.admin.createUser({ email, password, email_confirm: true });
   if (created.error || !created.data.user) throw new Error(`Unable to create an isolated local Auth test learner: ${redact(created.error?.message ?? "no user returned")} (status ${created.error?.status ?? "unknown"}).`);
-  const userId = created.data.user.id;
-  const temporaryUsers = [userId];
   let browser;
   let server;
   let serverLogs = "";
@@ -40,10 +38,9 @@ test("authenticated runtime, local calendar, Review and MVD", { timeout: 420000 
         server.kill("SIGTERM"); await exited;
       }
     }
-    for (const id of temporaryUsers) {
-      const result = await admin.auth.admin.deleteUser(id);
-      if (result.error) throw new Error(`Could not remove a temporary local Auth learner: ${redact(result.error.message)}`);
-    }
+    // disposableCoachStack owns all fixture users/data and verifies removal of
+    // its entire generated stack. Its teardown may already have stopped Auth;
+    // do not issue individual delete requests to an endpoint that is now closed.
   });
 
   // Never reuse a dev server whose environment could point at the hosted project.
@@ -55,7 +52,7 @@ test("authenticated runtime, local calendar, Review and MVD", { timeout: 420000 
   }
   server = spawn(process.execPath, [resolve("node_modules/next/dist/bin/next"), "dev", "--hostname", "localhost", "--port", "3001"], {
     windowsHide: true,
-    env: { ...process.env, VOCABULARY_RUNTIME_TEST: "1", NEXT_PUBLIC_SUPABASE_URL: config.url, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: config.key },
+    env: { ...process.env, ...config.env },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const collect = value => { serverLogs = (serverLogs + value.toString()).slice(-1000000); };
@@ -153,7 +150,7 @@ test("authenticated runtime, local calendar, Review and MVD", { timeout: 420000 
   async function practiceLearner(days, count = 1) {
     const credentials = { email: `slice02-${randomUUID()}@example.test`, password: `Aa9!${randomUUID()}` };
     const created = await admin.auth.admin.createUser({ ...credentials, email_confirm: true });
-    assert.ifError(created.error); temporaryUsers.push(created.data.user.id);
+    assert.ifError(created.error);
     const client = createClient(config.url, config.key, { auth: { persistSession: false, autoRefreshToken: false } });
     assert.ifError((await client.auth.signInWithPassword(credentials)).error);
     async function rpc(name,args) { const r=await client.rpc(name,args); assert.ifError(r.error); return r.data; }
@@ -297,8 +294,9 @@ test("authenticated runtime, local calendar, Review and MVD", { timeout: 420000 
       await expect(page.getByLabel(/New independent sentence/)).toHaveValue(original);
       await expect(page.getByTestId("review-meaning")).toHaveCount(0);
       await page.getByRole("button",{name:"Remembered",exact:true}).click();
-      await expect(page.getByText(/Pending evaluation \(no score assigned\)/)).toBeVisible();
+      await expect(page.getByText(/First production:.*Assessment is separate from review completion/)).toContainText(original.trim());
       await revealAndCheck(page);
+      await expect(page.getByRole("region",{name:"Day +7 evaluation for analysis",exact:true}).getByText("Unscored · no score assigned.",{exact:true})).toBeVisible();
       await page.getByRole("button",{name:"Do additional Extra Practice",exact:true}).click();
       await page.getByRole("button",{name:"Forgot",exact:true}).click(); await revealAndCheck(page);
       await page.getByRole("button",{name:"Finish review session",exact:true}).click();

@@ -10,6 +10,9 @@ import { createServer } from "node:net";
 import pg from "pg";
 import { randomUUID } from "node:crypto";
 import { close, identity, identitySchema, insertWord, learnerA, learnerB, migrationSql, save, session, start, word } from "../helpers/database.mjs";
+import { coachContract, fixture, open, claim, finish, feedbackWord, recall as day0Recall, row, policy } from "../helpers/coach.mjs";
+import { pilotPolicySQL, freePilotPolicySQL } from "../../src/features/coach/pilot-policy.ts";
+import { adminContract } from "../helpers/admin-contract.mjs";
 
 const execute = promisify(execFile);
 async function run(file, args) {
@@ -30,7 +33,7 @@ async function freePort() {
   return port;
 }
 
-test("real PostgreSQL connections serialize lifecycle and word-limit races", { timeout: 120000 }, async t => {
+test("real PostgreSQL connections serialize lifecycle and word-limit races", { timeout: 240000 }, async t => {
   const bin = await postgresBin();
   const executable = name => join(bin, `${name}${process.platform === "win32" ? ".exe" : ""}`);
   // Dedicated, ephemeral cluster, bound to loopback. No hosted URL or credentials.
@@ -64,6 +67,7 @@ test("real PostgreSQL connections serialize lifecycle and word-limit races", { t
   const b = await connect(learnerA);
   const bPid = (await b.query("select pg_backend_pid() as pid")).rows[0].pid;
   async function waitForBlocked() {
+    await admin.query("reset role");
     const deadline = Date.now() + 5000;
     while (Date.now() < deadline) {
       const result = await admin.query("select wait_event_type from pg_stat_activity where pid = $1", [bPid]);
@@ -254,4 +258,192 @@ test("real PostgreSQL connections serialize lifecycle and word-limit races", { t
     assert.equal((await session(a,f.sid)).status,"completed");
     assert.equal((await a.query("select count(*)::int n from review_schedule where completed")).rows[0].n,5);
   });
+
+  await coachContract(t,admin);
+
+  await t.test("two trusted connections claim and commit only one official evaluation",async()=>{
+    const f=await fixture(admin); const wf=await open(admin,f.words[0].id);
+    await identity(a,"","service_role"); await identity(b,"","service_role");
+    await a.query("begin");
+    const first=await claim(a,wf);
+    const competing=outcome(claim(b,wf)); await waitForBlocked(); await a.query("commit");
+    const other=await competing; assert.ifError(other.error); assert.equal(other.result.status,"in_progress");
+    await a.query("begin");
+    await finish(a,first,{score:2,reason:"Synthetic concurrent evaluation",hints:[],issues:[]});
+    const commitRetry=outcome(finish(b,first,{score:0,reason:"Must not replace",hints:[],issues:[]}));
+    await waitForBlocked(); await a.query("commit"); assert.ifError((await commitRetry).error);
+    await admin.query("reset role");
+    assert.equal((await row(admin,"select count(*)::int n from coach_calls where status='accepted'")).n,1);
+    assert.equal((await row(admin,"select score from coach_calls where status='accepted'")).score,2);
+  });
+  await t.test("expired claim is reclaimed, stale provider commit rejected and caps retained",async()=>{
+    const f=await fixture(admin); const wf=await open(admin,f.words[0].id);
+    await policy(admin,{lease_ms:60,timeout_ms:1});
+    const old=await claim(a,wf);
+    await new Promise(resolve=>setTimeout(resolve,100));
+    await policy(admin); const replacement=await claim(b,wf);
+    assert.equal(replacement.status,"claimed"); assert.notEqual(replacement.call_id,old.call_id);
+    await assert.rejects(finish(a,old,{score:0,reason:"Late",hints:[],issues:[]}),e=>e.code==="55000");
+    await finish(b,replacement,{score:1,reason:"Current",hints:[],issues:[]});
+    await admin.query("reset role");
+    assert.deepEqual((await admin.query("select status from coach_calls order by attempt_number")).rows.map(r=>r.status),["expired","accepted"]);
+  });
+  await t.test("competing learner choices are write-once and final recall check serializes completion",async()=>{
+    const f=await fixture(admin); const wf=await open(admin,f.words[0].id); const c=await claim(admin,wf);
+    await finish(admin,c,{score:2,reason:"Synthetic",hints:[],issues:[]});
+    await identity(a,learnerA); await identity(b,learnerA);
+    await a.query("begin");
+    await a.query("select coach_choose($1,$2,'no_correction_needed',null,'UTC')",[wf,randomUUID()]);
+    const choose=outcome(b.query("select coach_choose($1,$2,'cant_correct',null,'UTC')",[wf,randomUUID()]));
+    await waitForBlocked(); await a.query("commit"); assert.equal((await choose).error?.code,"23514");
+    const correction=await claim(admin,wf,"correct");
+    await finish(admin,correction,{corrected_version:f.words[0].first_sentence,explanation:"Synthetic"});
+    await identity(admin,learnerA); await admin.query("select coach_reveal($1,'UTC')",[wf]);
+    await day0Recall(admin,f.sid,f.words[0].id); await day0Recall(admin,f.sid,f.words[0].id,"reveal");
+    const before=await session(a,f.sid);
+    await a.query("begin");
+    await a.query("select day0_practice($1,$2,$3,'acknowledge',null,'UTC')",[f.sid,before.version,f.words[0].id]);
+    const completing=outcome(b.query("select complete_learning_session($1,$2,'[]','UTC')",[f.sid,before.version]));
+    await waitForBlocked(); await a.query("commit"); assert.equal((await completing).error?.code,"40001");
+    await b.query("select complete_learning_session($1,$2,'[]','UTC')",[f.sid,(await session(b,f.sid)).version]);
+    assert.equal((await session(b,f.sid)).status,"completed");
+  });
+  for(const isolation of ["repeatable read","serializable"]) {
+    await t.test(`${isolation} claims cannot exceed the shared owner budget`,async()=>{
+      const f=await fixture(admin,2); const w1=await open(admin,f.words[0].id); const w2=await open(admin,f.words[1].id);
+      await policy(admin,{max_calls:1});
+      await identity(a,"","service_role"); await identity(b,"","service_role");
+      await a.query(`begin isolation level ${isolation}`);
+      await a.query("select 1 from pg_catalog.pg_class limit 1");
+      assert.equal((await claim(b,w2)).status,"claimed");
+      const result=await outcome(a.query("select coach_claim($1,$2,'evaluate',$3,'UTC')",[learnerA,w1,randomUUID()]));
+      assert.equal(result.error?.code,"40001"); await a.query("rollback");
+      assert.equal((await claim(a,w1)).status,"budget_exhausted");
+    });
+  }
+  await t.test("read committed cross-workflow claims preserve revisions without overspending the owner budget",async()=>{
+    const f=await fixture(admin,2); const w1=await open(admin,f.words[0].id); const w2=await open(admin,f.words[1].id);
+    await policy(admin,{max_calls:1});
+    const before=(await admin.query("select * from coach_workflows order by id")).rows;
+    await identity(a,"","service_role"); await identity(b,"","service_role");
+    await a.query("begin isolation level read committed");
+    assert.equal((await claim(a,w1)).status,"claimed");
+    const competing=outcome(claim(b,w2));
+    await waitForBlocked(); await a.query("commit");
+    const other=await competing; assert.ifError(other.error); assert.equal(other.result.status,"budget_exhausted");
+    assert.deepEqual((await admin.query("select * from coach_workflows order by id")).rows,before);
+    assert.equal((await row(admin,"select count(*)::int n from coach_calls")).n,1);
+  });
+  async function day7Source() {
+    const f=await fixture(admin,1,7);await identity(admin,learnerA);await close(admin,await session(admin,f.sid));
+    const sid=(await row(admin,"select start_practice_session('review','UTC',false) id")).id;
+    const due=(await row(admin,"select due_date::text d from review_obligations where word_id=$1 and checkpoint=7",[f.words[0].id])).d;
+    const aid=randomUUID();await admin.query("select record_review_checked($1,$2,$3,$4,$5,'forgot',$6,'UTC','[]',false)",[aid,sid,(await session(admin,sid)).version,f.words[0].id,due,"A different independent analysis tests weekly practice."]);
+    const workflow=await open(admin,aid,"day7");
+    await admin.query("reset role");
+    const before=(await admin.query("select to_jsonb(a) a,to_jsonb(p) p from review_attempts a join review_productions p on p.attempt_id=a.id where a.id=$1",[aid])).rows;
+    return {aid,workflow,before};
+  }
+  await t.test("Day +7 two-connection claim and commit races preserve one first grade and original review evidence",async()=>{
+    const f=await day7Source();await identity(a,"","service_role");await identity(b,"","service_role");
+    await a.query("begin");const c=await claim(a,f.workflow);const competing=outcome(claim(b,f.workflow));
+    await waitForBlocked();await a.query("commit");const other=await competing;assert.ifError(other.error);assert.equal(other.result.status,"in_progress");
+    await a.query("begin");await finish(a,c,{score:1,reason:"First synthetic Day +7 grade",hints:[],issues:[]});
+    const second=outcome(finish(b,c,{score:2,reason:"Competing synthetic response",hints:[],issues:[]}));
+    await waitForBlocked();await a.query("commit");assert.ifError((await second).error);
+    await admin.query("reset role");assert.equal((await row(admin,"select score from coach_calls where status='accepted'")).score,1);
+    assert.deepEqual((await admin.query("select to_jsonb(a) a,to_jsonb(p) p from review_attempts a join review_productions p on p.attempt_id=a.id where a.id=$1",[f.aid])).rows,f.before);
+    await assert.rejects(claim(a,f.workflow,"correct"),e=>e.code==="23514");
+  });
+  await t.test("Day +7 expiry and explicit retry fence a stale response without replacing production",async()=>{
+    const f=await day7Source();await policy(admin,{lease_ms:50,timeout_ms:10});const old=await claim(a,f.workflow);
+    await new Promise(resolve=>setTimeout(resolve,80));await policy(admin);const current=await claim(b,f.workflow);
+    assert.equal(current.status,"claimed");await assert.rejects(finish(a,old,{score:0,reason:"Stale response",hints:[],issues:[]}),e=>e.code==="55000");
+    await finish(b,current,{score:2,reason:"First accepted Day +7 assessment",hints:[],issues:[]});
+    await admin.query("reset role");assert.deepEqual((await admin.query("select to_jsonb(a) a,to_jsonb(p) p from review_attempts a join review_productions p on p.attempt_id=a.id where a.id=$1",[f.aid])).rows,f.before);
+    assert.equal((await row(admin,"select count(*)::int n from coach_calls where status='accepted'")).n,1);
+  });
+  await t.test("wizard acquisitions serialize on the selected count and lost-response retry preserves newer paragraph work",async()=>{
+    const f=await fixture(admin,1);await identity(admin,learnerA);
+    await admin.query("update study_sessions set chosen_words=2 where id=$1",[f.sid]);
+    const before=await session(admin,f.sid),today=(await row(admin,"select learner_today('UTC')::text d")).d;
+    const first={...word("wizard-first"),learn_date:today},second={...word("wizard-second"),learn_date:today};
+    await identity(a,learnerA);await identity(b,learnerA);await a.query("begin");
+    await a.query("select save_learning_word($1,$2,$3,'[]','UTC',true)",[f.sid,before.version,first]);
+    const competing=outcome(b.query("select save_learning_word($1,$2,$3,'[]','UTC',true)",[f.sid,before.version,second]));
+    await waitForBlocked();await a.query("commit");assert.equal((await competing).error?.code,"40001");
+    assert.equal((await row(a,"select count(*)::int n from words where session_id=$1",[f.sid])).n,2);
+    await a.query("update study_sessions set draft=$1 where id=$2",[{learning:{connected_paragraph:"Later paragraph work"},recovery:{keep:true}},f.sid]);
+    const after=await session(a,f.sid);
+    await b.query("select save_learning_word($1,$2,$3,'[]','UTC',true)",[f.sid,before.version,first]);
+    assert.deepEqual(await session(b,f.sid),after);
+  });
+  await t.test("two first quick-recall choices preserve one result without producing scheduled or remedial evidence",async()=>{
+    const f=await fixture(admin,1);await feedbackWord(admin,f.words[0]);
+    await identity(a,learnerA);await identity(b,learnerA);const before=await session(a,f.sid);
+    await a.query("begin");await a.query("select day0_practice($1,$2,$3,'recall','remembered','UTC')",[f.sid,before.version,f.words[0].id]);
+    const competing=outcome(b.query("select day0_practice($1,$2,$3,'recall','forgot','UTC')",[f.sid,before.version,f.words[0].id]));
+    await waitForBlocked();await a.query("commit");assert.equal((await competing).error?.code,"23514");
+    assert.equal((await row(b,"select recall from day0_recalls where word_id=$1",[f.words[0].id])).recall,"remembered");
+    assert.equal((await row(b,"select count(*)::int n from review_attempts")).n,0);
+    assert.equal((await row(b,"select count(*)::int n from review_obligations")).n,5);
+  });
+  await t.test("approved pilot reservations survive reconnect, disable, UTC expiry and a competing fifth-request race", async () => {
+    const f = await fixture(admin, 3);
+    await admin.query("reset role"); await admin.query("delete from auth.users where id=$1", [learnerB]);
+    const today = (await row(admin, "select learner_today('UTC')::text d")).d;
+    const marker = `pilot_${randomUUID().replaceAll("-", "")}`;
+    await admin.query(pilotPolicySQL(learnerA, marker, today));
+    const workflows = []; for (const w of f.words) workflows.push(await open(admin, w.id));
+    const first = await claim(a, workflows[0]); assert.equal(first.status, "claimed");
+    await finish(a, first, { score: 2, reason: "Offline database budget fixture", hints: [], issues: [] });
+    await identity(a, learnerA); await a.query("select coach_choose($1,$2,'no_correction_needed',null,'UTC')", [workflows[0], randomUUID()]);
+    for (let i=0;i<2;i++) { const c = await claim(a, workflows[1]); assert.equal(c.status, "claimed"); await finish(a, c, null, "timeout"); }
+    assert.equal((await claim(a, workflows[1])).status, "budget_exhausted", "Two stage attempts include failed provider attempts");
+    const fourth = await claim(a, workflows[2]); await finish(a, fourth, null, "refusal");
+    await a.query("begin"); const fifth = await claim(a, workflows[0], "correct"); assert.equal(fifth.status, "claimed");
+    const sixth = outcome(claim(b, workflows[2])); await waitForBlocked(); await a.query("commit");
+    const denied = await sixth; assert.ifError(denied.error); assert.ok(["configuration_missing", "budget_exhausted"].includes(denied.result.status));
+    const restarted = await connect();
+    assert.deepEqual((await row(restarted, "select count(*)::int n,sum(reserved_cost)::text usd from coach_calls")), { n: 5, usd: "2.00000000" });
+    assert.equal((await claim(restarted, workflows[2])).status, "configuration_missing");
+    await admin.query("reset role"); await admin.query(pilotPolicySQL(learnerA, marker, today, false));
+    assert.equal((await row(admin, "select (coach_private.policy()->>'enabled')::boolean enabled")).enabled, false);
+    const previous = (await row(admin, "select (learner_today('UTC')-1)::text d")).d;
+    await admin.query(pilotPolicySQL(learnerA, marker, previous));
+    assert.equal((await row(admin, "select (coach_private.policy()->>'enabled')::boolean enabled")).enabled, false);
+    assert.equal((await row(admin, "select count(*)::int n from coach_calls")).n, 5);
+  });
+  for (const isolation of ["read committed", "repeatable read", "serializable"]) await t.test(`free lifetime cap fences a competing eleventh attempt under ${isolation}, across historical budget dates`, async () => {
+    const f = await fixture(admin, 3);
+    await admin.query("reset role"); await admin.query("delete from auth.users where id=$1", [learnerB]);
+    const workflows = []; for (const w of f.words) workflows.push(await open(admin, w.id));
+    await admin.query("reset role");
+    // Synthetic historical transport failures, created ONLY in this ephemeral
+    // cluster. No accepted grade is invented and no existing record is edited.
+    for (let i=0;i<10;i++) {
+      const c = (await admin.query(`insert into coach_calls(workflow_id,user_id,stage,request_key,attempt_number,started_at,expires_at,
+        budget_date,budget_timezone,mode,provider,model,prompt_version,rubric_version,schema_version,timeout_ms,max_output_tokens,reserved_cost)
+        values($1,$2,'evaluate',$3,$4,clock_timestamp()-interval '1 day',clock_timestamp()-interval '1 day'+interval '60 seconds',
+        (clock_timestamp() at time zone 'UTC')::date-1,'UTC','live',$5,'synthetic-history','fixture','fixture','fixture',25000,1200,$6) returning id`,
+      [workflows[0],learnerA,randomUUID(),i+1,i===9?'openai':'openrouter/baidu',i===9?0.4:0])).rows[0];
+      await admin.query("update coach_calls set status='failed',error_class='rate_limited',finished_at=clock_timestamp() where id=$1",[c.id]);
+    }
+    const paidBefore = (await row(admin,"select to_jsonb(c) v from coach_calls c where provider='openai'")).v;
+    await admin.query(freePilotPolicySQL(learnerA,`orfree_${randomUUID().replaceAll('-','')}`));
+    await identity(a,"","service_role"); await identity(b,"","service_role");
+    await b.query(`begin isolation level ${isolation}`); await b.query("select 1");
+    await a.query("begin"); const tenth = await claim(a,workflows[1]); assert.equal(tenth.status,"claimed");
+    const competing=outcome(claim(b,workflows[2])); await waitForBlocked(); await a.query("commit");
+    const other=await competing;
+    if(isolation==='read committed') { assert.ifError(other.error); assert.equal(other.result.status,'configuration_missing'); }
+    else assert.equal(other.error?.code,'40001');
+    await b.query("rollback");
+    const restarted=await connect(); assert.equal((await claim(restarted,workflows[2])).status,'configuration_missing');
+    await admin.query("reset role");
+    assert.deepEqual(await row(admin,"select count(*)::int n,sum(reserved_cost)::text usd from coach_calls where provider='openrouter/baidu'"),{n:10,usd:'0.00000000'});
+    assert.deepEqual((await row(admin,"select to_jsonb(c) v from coach_calls c where provider='openai'")).v,paidBefore);
+    assert.equal((await row(admin,"select count(*)::int n from coach_calls where budget_date=(clock_timestamp() at time zone 'UTC')::date and provider='openrouter/baidu'")).n,1);
+  });
+  await adminContract(t,{admin,a,b,connect,waitForBlocked});
 });

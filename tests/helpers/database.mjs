@@ -7,12 +7,13 @@ export const intervals = [{ start: 1000, end: 3000 }, { start: 10000, end: 11000
 export const identitySchema = `
   create role anon;
   create role authenticated;
+  create role service_role bypassrls;
   create schema auth;
   create table auth.users(id uuid primary key);
   create function auth.uid() returns uuid language sql stable as
     $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
-  grant usage on schema public, auth to anon, authenticated;
-  grant execute on function auth.uid() to anon, authenticated;
+  grant usage on schema public, auth to anon, authenticated, service_role;
+  grant execute on function auth.uid() to anon, authenticated, service_role;
 `;
 export async function migrationSql() {
   const dir = new URL("../../supabase/migrations/", import.meta.url);
@@ -23,7 +24,7 @@ export function word(target = "analysis") {
   return { id: randomUUID(), target, learn_date: "2026-11-15", meaning: "a detailed examination", part_of_speech: "noun", source_example: "Example from the source.", source_url: "https://ieltstutors.org/academic-word-list/", context: "", word_family: "", synonym: "", first_sentence: "  My analysis have mistakes.\n  " };
 }
 export async function identity(db, user, role = "authenticated") {
-  if (!["authenticated", "anon"].includes(role)) throw new Error("Unexpected test role");
+  if (!["authenticated", "anon", "service_role"].includes(role)) throw new Error("Unexpected test role");
   await db.query("reset role");
   await db.query("select set_config('request.jwt.claim.sub', $1, false)", [user]);
   await db.query(`set role ${role}`);

@@ -10,13 +10,17 @@
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "test:e2e": "playwright test",
     "typecheck": "tsc --noEmit",
-    "test:concurrency": "node --test tests/concurrency/*.test.mjs",
-    "test:runtime": "node --test tests/runtime/*.test.mjs"
+    "test:concurrency": "node --experimental-strip-types --test tests/concurrency/*.test.mjs",
+    "test:runtime": "node --experimental-strip-types --test --test-concurrency=1 tests/runtime/*.test.mjs",
+    "test:database:local": "node --experimental-strip-types --test tests/local/*.test.mjs",
+    "eval:offline": "node --experimental-strip-types evals/run.ts",
+    "coach:local": "node --experimental-strip-types scripts/coach-local.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.119.0",
     "next": "16.4.6",
+    "openai": "7.55.0",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },

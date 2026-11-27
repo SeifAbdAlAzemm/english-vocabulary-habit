@@ -1,0 +1,12 @@
+[
+  {"input":"  MY Analysis!?!  ","normalized":"my analysis"},
+  {"input":"ＭＹ　Ａｎａｌｙｓｉｓ．","normalized":"my analysis"},
+  {"input":"‘My’ “analysis” — works.","normalized":"'my' \"analysis\" - works"},
+  {"input":"My\u0009analysis\u0085has\u2009value\u2028today.","normalized":"my analysis has value today"},
+  {"input":"Cafe\u0301 ANALYSIS.","normalized":"café analysis"},
+  {"input":"I re-sign 12 forms.","normalized":"i re-sign 12 forms"},
+  {"input":"I resign 12 forms.","normalized":"i resign 12 forms"},
+  {"input":"É İ Α\u200b.","normalized":"É İ Α\u200b"},
+  {"input":"... ! ? ","normalized":""},
+  {"input":"Analysis;","normalized":"analysis;"}
+]
