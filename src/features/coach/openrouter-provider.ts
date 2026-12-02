@@ -45,7 +45,7 @@ export function openRouterRequest(request: StructuredRequest, selection: RouteSe
 }
 
 type RouterCompletion = ChatCompletion & { provider?: string; usage?: ChatCompletion["usage"] & { cost?: number } };
-export function createOpenRouterProvider(apiKey: string, transport?: typeof fetch, selection: RouteSelection = FREE_PILOT): CallStructured {
+export function createOpenRouterProvider(apiKey: string, transport?: typeof fetch, selection: RouteSelection = FREE_PILOT, beforeGenerate?: () => Promise<void>): CallStructured {
   if (!selection.privacy && (selection.model !== FREE_PILOT.model || selection.provider !== FREE_PILOT.provider
     || selection.providerSlug !== FREE_PILOT.providerSlug || selection.upstream !== FREE_PILOT.upstream)) throw new ProviderFailure("configuration_missing");
   if (typeof window !== "undefined" || !apiKey?.trim()) { console.warn('COACH_PROVIDER_FAILURE {"classification":"configuration_missing","provider_code":"provider_construction"}'); throw new ProviderFailure("configuration_missing"); }
@@ -57,6 +57,7 @@ export function createOpenRouterProvider(apiKey: string, transport?: typeof fetc
     catch { console.warn('COACH_PROVIDER_FAILURE {"classification":"configuration_missing","provider_code":"wire_configuration"}'); throw new ProviderFailure("configuration_missing"); }
     // Public metadata only: no key, learner text or account identifier is sent.
     await verifyFreeRoute(transport, request.signal, selection.privacy ? selection : undefined);
+    if (beforeGenerate) await beforeGenerate();
     let provenance: ProviderProvenance = { mode: "live", provider: selection.provider, model: selection.model };
     try {
       const response = await client.chat.completions.create(body, { signal: request.signal, maxRetries: 0, timeout: FREE_PILOT.timeout_ms }) as RouterCompletion;

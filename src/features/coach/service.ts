@@ -6,7 +6,7 @@ import { validFreeModel, validProviderTag } from "./route-selection.ts";
 import { day0View, learnerChoice } from "./contracts.ts";
 import type { Claim, ClaimConfig, CoachNotice, CoachRepository, Day0Request, Day0Response, Day7Request, Day7Response, StoredDay0, ProductionCheck } from "./contracts.ts";
 
-type EngineFactory = (config: Pick<ClaimConfig, "timeout_ms" | "max_output_tokens">, provenance: ClaimConfig) => CoachEngine;
+type EngineFactory = (config: Pick<ClaimConfig, "timeout_ms" | "max_output_tokens">, provenance: ClaimConfig, beforeDispatch: () => Promise<void>) => CoachEngine;
 function notice(code: string, mode: "mock" | "live" = "mock"): CoachNotice {
   const messages: Record<string, string> = {
     configuration_missing: mode === "live" ? "AI feedback is unavailable: the approved local pilot configuration is disabled, expired or unavailable. Your evidence is saved."
@@ -61,7 +61,7 @@ async function runCoach(repo: CoachRepository, request: Day0Request, engine: Eng
   const accepted = () => operation === "evaluate" ? state.workflow?.evaluation_call_id : state.workflow?.correction_call_id;
   if (accepted()) return answer();
   if (operation === "correct" && (!state.evaluation || !learnerChoice(state))) return answer("invalid_transition");
-  if (!repo.providerAllowed(state)) return answer("configuration_missing");
+  if (!await repo.providerAllowed(state)) return answer("configuration_missing");
   let claim: Claim | undefined;
   try {
     if (operation === "evaluate") await repo.prepareEvaluation?.();
@@ -79,7 +79,10 @@ async function runCoach(repo: CoachRepository, request: Day0Request, engine: Eng
     // Load persisted context again after claiming. No transaction spans engine I/O.
     state = await repo.load();
     const input = { purpose, target_word: state.word.target, first_sentence: state.word.first_sentence };
-    const coach = engine({ timeout_ms: claim.configuration.timeout_ms, max_output_tokens: claim.configuration.max_output_tokens }, claim.configuration);
+    const coach = engine({ timeout_ms: claim.configuration.timeout_ms, max_output_tokens: claim.configuration.max_output_tokens }, claim.configuration, async () => {
+      if (!repo.authorizeDispatch) throw new Error("Dispatch authorization unavailable.");
+      await repo.authorizeDispatch(claim!);
+    });
     const result: CoachResult<Evaluation | Correction> = operation === "evaluate" ? await coach.evaluate(input)
       : await coach.correct({ ...input, purpose: "day0", accepted_evaluation: state.evaluation!, learner_choice: learnerChoice(state)! });
     if (!result.ok) {

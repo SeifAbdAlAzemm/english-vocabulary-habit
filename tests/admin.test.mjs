@@ -17,6 +17,16 @@ test.after(() => { globalThis.fetch = originalFetch; });
 const model = "fixture/english-alt:free";
 const input = { purpose: "day0", target_word: "analysis", first_sentence: "My analysis explains the weekly results." };
 const assessment = { score: 2, reason: "Synthetic software fixture.", hints: [], issues: [] };
+test("denied or uncertain final dispatch authorization never sends generation or retries",async()=>{
+ const route=(await inspectFreeModel(model,metadataFixture))[0];
+ for(const outcome of ["denied","uncertain"]){
+  let generated=0,checked=0;
+  const transport=async(url,init)=>{if(String(url).includes("chat/completions")){generated++;throw new Error("Generation forbidden");}return metadataFixture(url,init);};
+  const provider=createOpenRouterProvider("offline",transport,route,async()=>{checked++;throw new Error(outcome);});
+  const engine=createCoachEngine(provider,{timeout_ms:FREE_PILOT.timeout_ms,max_output_tokens:FREE_PILOT.max_output_tokens});
+  assert.equal((await engine.evaluate(input)).ok,false);assert.equal(checked,1);assert.equal(generated,0);
+ }
+});
 test("daily limits default to 20, accept bounded whole numbers, and reject malformed privileged writes",()=>{
   assert.equal(DEFAULT_DAILY_LIMIT,20);
   for(const n of [0,1,20,1000])assert.equal(validDailyLimit(n),true);

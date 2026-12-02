@@ -47,6 +47,7 @@ test("Slice 03 upgrade preserves all Slice 01/02 evidence, historical copy annot
     for(const table of tables) output[table]=(await db.query(`select (to_jsonb(t)-array['completion_date','completion_timezone']) v from public.${table} t order by to_jsonb(t)::text`)).rows;
     return output;
   }
+  const releaseBefore=(await db.query(await readFile("supabase/verification/slice03_legacy_snapshot.sql","utf8"))).rows;
   const before=await snapshot();
   await db.exec(await readFile(new URL("../supabase/migrations/20261120000100_vertical_slice_03_persistence.sql",import.meta.url),"utf8"));
   assert.deepEqual(await snapshot(),before);
@@ -64,6 +65,12 @@ test("Slice 03 upgrade preserves all Slice 01/02 evidence, historical copy annot
   const {policy,claim,finish}=await import("./helpers/coach.mjs");
   await policy(db); const c=await claim(db,wf);
   await finish(db,c,{score:1,reason:"Synthetic historical evaluation",hints:[],issues:[]});
+  await db.query("reset role");
+  await db.exec(await readFile("supabase/migrations/20261120000200_vertical_slice_03_day0_security.sql","utf8"));
+  const coachBefore=(await db.query(await readFile("supabase/verification/slice03_coach_snapshot.sql","utf8"))).rows;
+  await db.exec(await readFile("supabase/migrations/20261127000100_slice03_hosted_configuration.sql","utf8"));
+  assert.deepEqual((await db.query(await readFile("supabase/verification/slice03_legacy_snapshot.sql","utf8"))).rows,releaseBefore);
+  assert.deepEqual((await db.query(await readFile("supabase/verification/slice03_coach_snapshot.sql","utf8"))).rows,coachBefore);
   await db.query("reset role"); await db.query("delete from auth.users where id=$1",[learnerA]);
   for(const table of ["coach_workflows","coach_calls","production_checks"]) assert.equal((await db.query(`select count(*)::int n from ${table}`)).rows[0].n,0);
 });

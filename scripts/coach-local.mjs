@@ -52,7 +52,7 @@ if ((recovery && recovery !== "recovery") || (recovery && day7Mode) || (day7Mode
     console.log(day7Mode ? "Day +7 fixture mode: " + day7Mode + ". Supported production sentences and steps are in docs/Vertical_Slice_03_Milestone_05_Implementation_Report.md."
       : "Regular wizard and exact two/three-word mock journeys are in docs/Vertical_Slice_03_Milestone_06_Implementation_Report.md. Recovery fixture: " + !!recovery);
     server = spawn(process.execPath, [resolve("node_modules/next/dist/bin/next"), "dev", "--hostname", "localhost", "--port", "3002"], {
-      env: { ...process.env, ...fixture.env, NODE_ENV: "development" }, windowsHide: true, stdio: ["ignore", "ignore", "ignore"],
+      env: { ...fixture.env, NODE_ENV: "development" }, windowsHide: true, stdio: ["ignore", "ignore", "ignore"],
     });
     await new Promise((resolve, reject) => { server.once("error", reject); server.once("exit", code => code === 0 || stopping ? resolve() : reject(new Error("Local server exited"))); });
   } catch { if (!stopRequested) { console.error("Local Coach fixture could not start. Verify local Docker is running, port 3002 is free, and the supplied test credentials are valid."); process.exitCode = 1; } }

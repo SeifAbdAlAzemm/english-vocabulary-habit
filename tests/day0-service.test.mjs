@@ -111,8 +111,10 @@ test("Day 0 orchestration against disposable PostgreSQL evidence, using exact of
     assert.equal((await f.repo.load()).transport.error_class, code); assert.equal((await f.repo.load()).word.first_sentence, sentence);
   });
   await t.test("missing mock configuration never opens, claims or calls", async () => {
-    const f = await setup(); f.repo.providerAllowed = () => false;
-    assert.equal((await f.run(operation("evaluate"))).notice.code, "configuration_missing"); assert.equal(f.calls(), 0); assert.equal((await f.repo.load()).workflow, null);
+    for(const allowed of [()=>false,async()=>false]){
+      const f = await setup(); f.repo.providerAllowed = allowed;
+      assert.equal((await f.run(operation("evaluate"))).notice.code, "configuration_missing"); assert.equal(f.calls(), 0); assert.equal((await f.repo.load()).workflow, null);
+    }
   });
   await t.test("provider success plus failed commit returns no unofficial score and explicit retry recovers", async () => {
     const f = await setup(); const finish = f.repo.finish; let fail = true;

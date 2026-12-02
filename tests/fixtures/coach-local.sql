@@ -22,10 +22,9 @@ select pg_temp.expect_error('update coach_workflows set revision=revision','4250
 set role anon;
 select pg_temp.expect_error('select * from coach_workflows','42501');
 reset role;
--- Private synthetic policy, exclusively in this disposable DB.
-create or replace function coach_private.policy() returns jsonb language sql stable set search_path='' as $$
-  select '{"enabled":true,"mode":"mock","provider":"synthetic","model":"fixture","prompt_version":"1","rubric_version":"1","schema_version":"1","max_calls":10,"max_stage_attempts":3,"daily_spend":10,"reserve_cost":1,"lease_ms":60000,"timeout_ms":1000,"max_output_tokens":200}'::jsonb
-$$;
+-- Explicit operator setup only in the generated database.
+select coach_private.provision_configuration('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','11111111-1111-4111-8111-111111111111','disposable','http://127.0.0.1:55321','coach_m4_00000000000000000000000000000000','mock_v1');
+update coach_private.configuration set mock_enabled=true,mock_policy='{"mode":"mock","provider":"synthetic","model":"fixture","prompt_version":"1","rubric_version":"1","schema_version":"1","max_calls":10,"max_stage_attempts":3,"daily_spend":10,"reserve_cost":1,"lease_ms":60000,"timeout_ms":1000,"max_output_tokens":200}';
 set role service_role;
 select coach_open('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','day0','11111111-1111-4111-8111-111111111111') as wf \gset
 select pg_temp.expect_error('insert into coach_workflows(user_id,purpose) values(null,null)','42501');
@@ -61,4 +60,15 @@ do $$ declare f record; begin
     if has_function_privilege('authenticated',f.oid,'execute') or has_function_privilege('anon',f.oid,'execute') then raise exception 'Forging capability exposed'; end if;
   end loop;
 end $$;
-create or replace function coach_private.policy() returns jsonb language sql stable set search_path='' as $$ select '{}'::jsonb $$;
+update coach_private.configuration set mock_enabled=false;
+
+set role service_role;
+select pg_temp.expect_error('select * from coach_private.configuration','42501');
+select pg_temp.expect_error($q$select coach_private.provision_configuration(null,null,'hosted','https://synthetic.supabase.co','hosted_00000000000000000000000000000000','free_v1')$q$,'42501');
+reset role;
+set role anon;
+select pg_temp.expect_error($q$select coach_configuration_read('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','11111111-1111-4111-8111-111111111111')$q$,'42501');
+set role authenticated;
+select pg_temp.expect_error($q$select coach_configuration_save_limit('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','11111111-1111-4111-8111-111111111111','initial',1000)$q$,'42501');
+select pg_temp.expect_error($q$select coach_emergency_disable('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','11111111-1111-4111-8111-111111111111')$q$,'42501');
+reset role;

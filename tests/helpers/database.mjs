@@ -15,9 +15,9 @@ export const identitySchema = `
   grant usage on schema public, auth to anon, authenticated, service_role;
   grant execute on function auth.uid() to anon, authenticated, service_role;
 `;
-export async function migrationSql() {
+export async function migrationSql(legacy = false) {
   const dir = new URL("../../supabase/migrations/", import.meta.url);
-  const files = (await readdir(dir)).filter(name => name.endsWith(".sql")).sort();
+  const files = (await readdir(dir)).filter(name => name.endsWith(".sql") && (!legacy || !name.startsWith("20261127"))).sort();
   return (await Promise.all(files.map(name => readFile(new URL(name, dir), "utf8")))).join("\n");
 }
 export function word(target = "analysis") {

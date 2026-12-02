@@ -52,7 +52,7 @@ test("authenticated runtime, local calendar, Review and MVD", { timeout: 420000 
   }
   server = spawn(process.execPath, [resolve("node_modules/next/dist/bin/next"), "dev", "--hostname", "localhost", "--port", "3001"], {
     windowsHide: true,
-    env: { ...process.env, ...config.env },
+    env: { ...config.env },
     stdio: ["ignore", "pipe", "pipe"],
   });
   const collect = value => { serverLogs = (serverLogs + value.toString()).slice(-1000000); };

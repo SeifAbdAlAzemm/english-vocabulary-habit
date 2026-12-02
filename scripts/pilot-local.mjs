@@ -1,13 +1,13 @@
 // Explicit private pilot command. Never imported by the app, build or test suite.
+import { applicationCommand } from "./coach-application.mjs";
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { promisify, parseEnv } from "node:util";
-import { readFile, appendFile, writeFile, unlink } from "node:fs/promises";
+import { readFile, appendFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
-import { createServer } from "node:net";
 import { FREE_PILOT as PILOT } from "../src/features/coach/pilot-config.ts";
 import { verifyFreeRoute } from "../src/features/coach/openrouter-provider.ts";
 import { freePilotPolicySQL } from "../src/features/coach/pilot-policy.ts";
@@ -19,7 +19,7 @@ import { DEFAULT_DAILY_LIMIT } from "../src/features/admin/usage.ts";
 const execute = promisify(execFile), container = "supabase_db_english-vocabulary-habit";
 const privateFile = resolve(".env.pilot.local"), disabledFile = resolve(".env.pilot.disabled");
 const action = process.argv[2];
-const pidFile = resolve(".env.pilot.pid");
+export const pidFile = resolve(".env.pilot.pid"); // Retained legacy recovery location.
 export async function localStack() {
   const endpoint = (await execute("docker", ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], { windowsHide: true })).stdout.trim();
   assert.ok(endpoint.startsWith("npipe:") || endpoint === "unix:///var/run/docker.sock", "Only a local Docker daemon is allowed");
@@ -34,19 +34,19 @@ export async function localStack() {
 export async function sql(input) {
   return localSql(input);
 }
-async function selectedRoute() { return JSON.parse(await sql(`select ${settingReadSQL};`) || "null")?.route ?? INITIAL_ROUTE; }
+export async function selectedRoute() { return JSON.parse(await sql(`select ${settingReadSQL};`) || "null")?.route ?? INITIAL_ROUTE; }
 export async function privateConfig() {
   assert.equal((await execute("git", ["check-ignore", ".env.pilot.local"], { windowsHide: true })).stdout.trim(), ".env.pilot.local");
   const cfg = parseEnv(await readFile(privateFile, "utf8"));
-  assert.ok(cfg.OPENROUTER_API_KEY?.trim(), "Configure OPENROUTER_API_KEY in the ignored .env.pilot.local file; never in chat");
   return cfg;
 }
-async function verifyBaseline() {
+export async function verifyBaseline() {
   assert.equal(JSON.parse(await readFile(resolve("node_modules/openai/package.json"), "utf8")).version, "7.55.0", "SDK version drift");
   assert.equal(await sql("select string_agg(version,',' order by version) from supabase_migrations.schema_migrations;"), "20261114000100,20261114000200,20261120000100,20261120000200");
   assert.equal(await sql("select to_regprocedure('public.coach_day0_state(uuid)') is not null and (select bool_and(relrowsecurity) from pg_class where relname in ('coach_calls','coach_workflows','day0_recalls','production_checks')) and not has_function_privilege('authenticated','public.coach_claim(uuid,uuid,text,uuid,text)','EXECUTE');"), "t");
 }
-async function modelAccess(cfg) {
+export async function modelAccess(cfg) {
+  assert.ok(cfg.OPENROUTER_API_KEY?.trim(), "Configure the provider credential privately before an explicitly authorized legacy metadata check");
   await verifyFreeRoute(fetch, undefined, await selectedRoute());
   const response = await fetch("https://openrouter.ai/api/v1/auth/key", { headers: { Authorization: `Bearer ${cfg.OPENROUTER_API_KEY}` }, signal: AbortSignal.timeout(8000) });
   assert.ok(response.ok, "OpenRouter key verification failed; no generation attempted");
@@ -80,10 +80,10 @@ export async function pilotEnvironment(cfg, stack) {
     delete env[key];
   return env;
 }
-async function evidenceDigest() {
+export async function evidenceDigest() {
   return sql("select md5(coalesce(jsonb_agg(to_jsonb(c) order by c.id)::text,'[]')) from coach_calls c where provider='openai';");
 }
-async function setup(cfg, stack) {
+export async function setup(cfg, stack) {
   await modelAccess(cfg); // Metadata and key authentication only, no generation.
   assert.match(cfg.COACH_PILOT_OWNER ?? "", /^[0-9a-f-]{36}$/);
   assert.equal(await sql(`select count(*)=1 and bool_and(id='${cfg.COACH_PILOT_OWNER}'::uuid) from auth.users;`), "t", "Preserved local owner required");
@@ -101,7 +101,7 @@ async function setup(cfg, stack) {
   assert.equal(await evidenceDigest(), before, "OpenAI evidence/accounting changed");
   console.log("Approved Baidu-only zero-price policy configured. Existing owner, learner evidence and OpenAI accounting preserved. Ten total free attempts; no reset on restart or date change.");
 }
-async function stopServer(pid) {
+export async function stopServer(pid) {
   assert.ok(Number.isSafeInteger(pid) && pid > 1);
   if (process.platform === "win32") {
     const command = (await execute("powershell.exe", ["-NoProfile", "-Command", `(Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}').CommandLine`], { windowsHide: true })).stdout.trim();
@@ -115,42 +115,13 @@ async function stopServer(pid) {
   }
 }
 async function run() {
-  assert.ok(["setup-free", "start", "stop", "status", "disable", "preflight"].includes(action), "Use setup-free, preflight, start, stop, status or disable; paid OpenAI is paused");
-  if (action === "stop") {
-    if (!existsSync(pidFile)) { console.log("No managed pilot server is recorded."); return; }
-    const state = JSON.parse(await readFile(pidFile, "utf8")); assert.equal(state.root, resolve("."));
-    await stopServer(state.pid); if (existsSync(pidFile)) await unlink(pidFile);
-    console.log("Local pilot server stopped. Database, evidence and request counters preserved."); return;
-  }
-  const stack = await localStack(); await verifyBaseline();
-  if (action === "status") {
-    console.log(await sql("select coalesce(jsonb_agg(v),'[]') from (select provider,model,count(*) calls,coalesce(sum(reserved_cost),0) reserved_usd,sum(input_tokens) input_tokens,sum(output_tokens) output_tokens,count(*) filter(where status='accepted') accepted,count(*) filter(where status in ('failed','expired')) failed_or_expired from coach_calls where mode='live' group by provider,model) v;")); return;
-  }
-  const cfg = await privateConfig();
-  if (action === "disable") {
-    await writeFile(disabledFile, "Local pilot disabled. Re-enablement requires owner approval.\n", { flag: "a" });
-    const policy = JSON.parse(await sql("select coach_private.policy();"));
-    const disabledPolicy = (policy.admin_config_version ? dynamicPolicySQL : freePilotPolicySQL)(cfg.COACH_PILOT_OWNER, cfg.COACH_FREE_PILOT_ID, false);
-    await sql(`begin; select pg_advisory_xact_lock(hashtextextended('${cfg.COACH_PILOT_OWNER}'::text,3)); ${disabledPolicy} commit;`);
-    console.log("Application and database emergency disables set. Evidence and allowance are unchanged."); return;
-  }
-  if (action === "setup-free") { await setup(cfg, stack); return; }
-  const env = await pilotEnvironment(cfg, stack); await modelAccess(cfg);
-  console.log("Exact free route, zero prices, local owner, persistent usage policy and disabled-state checks passed. Paid OpenAI is disabled. Zero generation requests in preflight.");
-  if (action === "preflight") return;
-  const probe = createServer(); await new Promise((ok, fail) => { probe.once("error", fail); probe.listen(3004, "localhost", ok); }); await new Promise(ok => probe.close(ok));
-  console.log(`Open http://localhost:3004. Owner credentials: ${privateFile}. AI-generated feedback may be imperfect.`);
-  const server = spawn(process.execPath, [resolve("node_modules/next/dist/bin/next"), "dev", "--hostname", "localhost", "--port", "3004"], { env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-  const diagnostics = data => {
-    for (const line of data.toString().split(/\r?\n/)) if (/^COACH_PROVIDER_FAILURE \{"classification":"[a-z_]+","provider_code":"[a-z_0-9]+"\}$/.test(line)) console.error(line);
-  };
-  server.stdout.on("data", diagnostics); server.stderr.on("data", diagnostics);
-  await writeFile(pidFile, JSON.stringify({ pid: server.pid, root: resolve(".") }));
-  const stop = async () => { if (server.exitCode === null) await stopServer(server.pid); };
-  process.once("SIGINT", () => { void stop(); }); process.once("SIGTERM", () => { void stop(); });
-  try { await new Promise((ok, fail) => { server.once("error", fail); server.once("exit", ok); }); }
-  finally { if (existsSync(pidFile)) await unlink(pidFile); }
+  if(action==="setup-free")throw new Error("Legacy setup is retired. Use the separately authorized v2 transition.");
+  const stack=await localStack(); // Local Docker identity only; no provisioning.
+  const cfg=await privateConfig();
+  const env={...process.env,...cfg,NEXT_PUBLIC_SUPABASE_URL:stack.url,NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:stack.key,COACH_SERVER_SERVICE_ROLE_KEY:stack.adminKey};
+  await applicationCommand(action,env,"local");
 }
+
 if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
   run().catch(error => { console.error(error instanceof assert.AssertionError ? error.message : error?.message?.startsWith("Exact model access preflight failed") ? error.message : "Local pilot command failed safely. Review local configuration; no automatic retry or renewal."); process.exitCode = 1; });
 }

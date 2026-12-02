@@ -1,5 +1,7 @@
 # Local real AI Coach — personal pilot
 
+Compatibility candidate: [current transition and target controls](Slice_03_Hosted_Compatibility.md). Historical setup below remains recovery evidence; new startup does not provision, approve or enable AI.
+
 This document records the original Baidu-only private pilot through OpenRouter using the existing `openai@7.55.0` SDK. The subsequent accepted Admin configuration and daily allowance supersede its fixed model and ten-attempt limit; see [current Admin usage and local setup](Admin_AI_Configuration.md). Feedback remains AI-generated and potentially imperfect, not human-validated educational quality or production approval. Historical acceptance scripts are not routine verification commands and require separate approval before any live generation.
 
 ## Use the application

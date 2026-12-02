@@ -44,3 +44,10 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Isolated compatibility verification outputs and target-specific stop controls
+/.next-compat-test/
+/.coach-disable/
+/.next-hosted-local/
+/.compatibility-verification/
+/.next-compat-build/

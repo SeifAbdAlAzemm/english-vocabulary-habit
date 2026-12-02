@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, basename } from "node:path";
 import { createServer } from "node:net";
@@ -13,10 +13,11 @@ import { close, identity, identitySchema, insertWord, learnerA, learnerB, migrat
 import { coachContract, fixture, open, claim, finish, feedbackWord, recall as day0Recall, row, policy } from "../helpers/coach.mjs";
 import { pilotPolicySQL, freePilotPolicySQL } from "../../src/features/coach/pilot-policy.ts";
 import { adminContract } from "../helpers/admin-contract.mjs";
+import { testEnvironment } from "../helpers/test-environment.mjs";
 
 const execute = promisify(execFile);
 async function run(file, args) {
-  return execute(file, args, { windowsHide: true, timeout: 30000 });
+  return execute(file, args, { env:testEnvironment(),windowsHide: true, timeout: 30000 });
 }
 async function postgresBin() {
   if (process.env.PG_BIN) return process.env.PG_BIN;
@@ -61,7 +62,7 @@ test("real PostgreSQL connections serialize lifecycle and word-limit races", { t
   }
   const admin = await connect();
   await admin.query(identitySchema);
-  await admin.query(await migrationSql());
+  await admin.query(await migrationSql(true));
   await admin.query("insert into auth.users values ($1), ($2)", [learnerA, learnerB]);
   const a = await connect(learnerA);
   const b = await connect(learnerA);
@@ -445,5 +446,8 @@ test("real PostgreSQL connections serialize lifecycle and word-limit races", { t
     assert.deepEqual((await row(admin,"select to_jsonb(c) v from coach_calls c where provider='openai'")).v,paidBefore);
     assert.equal((await row(admin,"select count(*)::int n from coach_calls where budget_date=(clock_timestamp() at time zone 'UTC')::date and provider='openrouter/baidu'")).n,1);
   });
+  // Preserve legacy pilot contract races on their original schema, then test the additive configuration upgrade.
+  await admin.query("reset role");
+  await admin.query(await readFile("supabase/migrations/20261127000100_slice03_hosted_configuration.sql","utf8"));
   await adminContract(t,{admin,a,b,connect,waitForBlocked});
 });

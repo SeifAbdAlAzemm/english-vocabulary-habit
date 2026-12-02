@@ -21,17 +21,17 @@ async function checkDueReviews(page: Page) {
   throw new Error("Dedicated test learner has too many pending review cards for this scenario.");
 }
 
-test("private pages redirect to sign-in; login works on desktop and mobile widths", async ({ page }) => {
+test("private pages redirect to sign-in; login works on desktop and mobile widths", async ({ page }, testInfo) => {
   for (const path of ["/", "/session", "/words", "/review"]) {
     await page.goto(path);
     await expect(page).toHaveURL(/\/login$/);
     await expect(page.getByRole("heading", { name: "Welcome back." })).toBeVisible();
   }
-  await page.screenshot({ path: "test-results/login-desktop.png", fullPage: true, caret: "initial" });
+  await page.screenshot({ path: testInfo.outputPath("login-desktop.png"), fullPage: true, caret: "initial" });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole("button", { name: "Sign in →" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await page.screenshot({ path: "test-results/login-mobile.png", fullPage: true, caret: "initial" });
+  await page.screenshot({ path: testInfo.outputPath("login-mobile.png"), fullPage: true, caret: "initial" });
   await page.getByRole("button", { name: "Sign in →" }).click();
   await expect(page).toHaveURL(/\/login$/);
 });

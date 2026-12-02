@@ -2,7 +2,7 @@
 import { requireAdministrator } from "./authorization.ts";
 import { inspectFreeModel, listFreeModels } from "../coach/openrouter-catalog.ts";
 import { privacyToken } from "../coach/route-selection.ts";
-import { readAdminState, saveAdminState } from "./store.ts";
+import { readAdminState, saveAdminState, saveAdminLimit } from "./store.ts";
 import { adminMetadataTransport } from "./metadata.ts";
 import { validDailyLimit } from "./usage.ts";
 
@@ -29,9 +29,9 @@ export async function saveConfiguration(input: unknown) {
     const route = routes.find(r => r.providerSlug === data.providerTag);
     if (!route) throw new Error("The selected provider has no eligible free route. Current configuration is unchanged.");
     const token = privacyToken(route);
-    if (token !== privacyToken(state.configuration.route) && (!data.acknowledged || data.privacyToken !== token))
+    if ((!state.configuration.route || token !== privacyToken(state.configuration.route)) && (!data.acknowledged || data.privacyToken !== token))
       return { state: null, error: "Review and acknowledge the displayed route privacy and retention information before saving.", route };
-    const saved = await saveAdminState(user.id, data.revision, route, state.usage.limit);
+    const saved = await saveAdminState(user.id, data.revision, route);
     return { state: saved, error: null, route };
   } catch (error) {
     return { state: null, route: null, error: error instanceof Error ? error.message : "Configuration was not saved." };
@@ -44,8 +44,7 @@ export async function saveDailyLimit(input: unknown) {
     if(!input || typeof input!=="object" || Array.isArray(input)) throw new Error("Check the daily limit.");
     const data=input as Record<string,unknown>;
     if(Object.keys(data).some(k=>!["revision","limit"].includes(k)) || typeof data.revision!=="string" || !validDailyLimit(data.limit)) throw new Error("Use a whole number from 0 to 1000. Zero pauses generation.");
-    const current=await readAdminState(user.id);
-    return {state:await saveAdminState(user.id,data.revision,current.configuration.route,data.limit),error:null};
+    return {state:await saveAdminLimit(user.id,data.revision,data.limit),error:null};
   } catch(error) { return {state:null,error:error instanceof Error?error.message:"Daily limit was not saved."}; }
 }
 export async function refreshUsage() {

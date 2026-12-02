@@ -28,7 +28,7 @@ test("Day +7 real Auth, copy checks, independent completion and Stage 1 evaluati
     if(server&&server.exitCode===null){if(process.platform==="win32")await execute("taskkill",["/pid",String(server.pid),"/t","/f"],{windowsHide:true});else server.kill("SIGTERM");}
   });
   const probe=createServer();await new Promise((resolve,reject)=>{probe.once("error",reject);probe.listen(3002,"localhost",resolve);});await new Promise(resolve=>probe.close(resolve));
-  server=spawn(process.execPath,[resolve("node_modules/next/dist/bin/next"),"dev","--hostname","localhost","--port","3002"],{env:{...process.env,...stack.env},windowsHide:true,stdio:["ignore","pipe","pipe"]});
+  server=spawn(process.execPath,[resolve("node_modules/next/dist/bin/next"),"dev","--hostname","localhost","--port","3002"],{env:{...stack.env},windowsHide:true,stdio:["ignore","pipe","pipe"]});
   const collect=data=>logs=(logs+data).slice(-100000);server.stdout.on("data",collect);server.stderr.on("data",collect);
   let ready=false;for(let i=0;i<100;i++){if(server.exitCode!==null)throw new Error(redact(logs));try{if((await fetch(origin+"/login",{signal:AbortSignal.timeout(2000)})).ok){ready=true;break;}}catch{}await new Promise(resolve=>setTimeout(resolve,200));}assert.ok(ready,"Local test server failed: "+redact(logs));
   browser=await chromium.launch({channel:process.env.PLAYWRIGHT_CHANNEL??(process.platform==="win32"?"msedge":undefined)});

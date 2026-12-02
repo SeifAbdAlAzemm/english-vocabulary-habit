@@ -2,15 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { identitySchema, migrationSql } from "../helpers/database.mjs";
+import { testEnvironment } from "../helpers/test-environment.mjs";
 
-const execute=promisify(execFile);
+const exec=promisify(execFile);
+const execute=(file,args,options={})=>exec(file,args,{...options,env:testEnvironment()});
 const container="supabase_db_english-vocabulary-habit";
 async function sql(database,input) {
   return new Promise((resolve,reject)=>{
-    const child=spawn("docker",["exec","-i",container,"psql","-XAtq","-v","ON_ERROR_STOP=1","-U","postgres","-d",database],{windowsHide:true,stdio:["pipe","pipe","pipe"]});
+    const child=spawn("docker",["exec","-i",container,"psql","-XAtq","-v","ON_ERROR_STOP=1","-U","postgres","-d",database],{env:testEnvironment(),windowsHide:true,stdio:["pipe","pipe","pipe"]});
     let output="",errors="";
     const timeout=setTimeout(()=>{child.kill(); reject(new Error("Local database test timed out"));},60000);
     child.stdout.on("data",data=>{output+=data;}); child.stderr.on("data",data=>{errors+=data;});
@@ -26,7 +28,8 @@ test("disposable database in local Supabase: real roles and strict schema lint",
   assert.ok(endpoint.startsWith("npipe:") || endpoint==="unix:///var/run/docker.sock");
   const name=`vocabulary_slice03_${randomUUID().replaceAll("-","")}`;
   assert.match(name,/^vocabulary_slice03_[a-f0-9]{32}$/);
-  assert.equal((await sql("postgres","select current_database(),current_user;\n")).trim(),"postgres|postgres");
+  const nameCheck=(await execute("docker",["inspect","--format","{{.Name}}",container],{windowsHide:true})).stdout.trim();
+  assert.equal(nameCheck,"/"+container);
   let created=false;
   t.after(async()=>{
     if(created) {
@@ -51,4 +54,20 @@ test("disposable database in local Supabase: real roles and strict schema lint",
         and c.level in ('error','warning','warning extra');
   `);
   assert.equal(lint.trim(),"",`Strict plpgsql_check findings:\n${lint}`);
+  const names=(await readdir("supabase/migrations")).filter(n=>n.endsWith(".sql")).sort();
+  await sql(name,"create schema supabase_migrations;create table supabase_migrations.schema_migrations(version text primary key);"+
+    names.map(n=>`insert into supabase_migrations.schema_migrations values('${n.split("_")[0]}');`).join("\n"));
+  for(const file of ["slice03_legacy_snapshot.sql","slice03_coach_snapshot.sql","slice03_release_checks.sql"]){
+    const result=await sql(name,"begin read only;\n"+await readFile(new URL("../../supabase/verification/"+file,import.meta.url),"utf8")+"\nrollback;");
+    const value=JSON.parse(result.trim());
+    if(file==="slice03_release_checks.sql"){
+      assert.equal(value.rpc_count,5);assert.equal(value.rpc_privilege_violations,0);assert.equal(value.private_execute_violations,0);
+      assert.equal(value.function_owner_or_path_violations,0);assert.equal(value.tables_missing_rls,0);assert.equal(value.private_table_privilege_violations,0);
+      assert.equal(value.configuration_invalid,0);assert.equal(value.invalid_dispatch_timestamps,0);assert.equal(value.retired_policy_is_disabled,true);
+      assert.equal(value.private_function_owner_or_path_violations,0);assert.equal(value.table_owner_violations,0);assert.equal(value.privileged_coach_rpc_violations,0);
+      assert.equal(value.live_approved_count,0);assert.equal(value.mock_enabled_count,0);assert.equal(value.unvalidated_constraints,0);
+      assert.deepEqual(value.migration_versions,names.map(n=>n.split("_")[0]));
+      assert.equal(value.correction_policy_present,true);assert.equal(value.coach_results_invoker,true);
+    }
+  }
 });

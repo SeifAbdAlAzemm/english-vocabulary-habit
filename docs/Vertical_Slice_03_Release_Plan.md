@@ -1,5 +1,7 @@
 # Slice 03 — staged release and evidence-preservation plan
 
+Compatibility candidate addendum: [current migration, read-only verification and separate cutover/bootstrap gates](Slice_03_Hosted_Compatibility.md). Historical results and target assumptions below remain dated evidence, not a statement of current Hosted state.
+
 Prepared 21 November 2026 (Africa/Cairo). **Plan only. No hosted read, migration, deployment, policy enablement, Git commit or push is authorized or performed by this document.** Mock software acceptance, owner visual acceptance, real-model quality, paid evaluation, hosted release and Git approval are separate gates.
 
 ## Migration dependency map

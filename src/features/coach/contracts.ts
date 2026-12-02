@@ -22,10 +22,11 @@ export type Day7Response = { state: { stage: "awaiting_evaluation" | "evaluated"
   provenance: Provenance | null; transport: StoredDay0["transport"]; independence: ProductionCheck | null; historical: boolean; feedback_mode?: "mock" | "live" } | null; notice: CoachNotice | null };
 export interface CoachRepository {
   load(): Promise<StoredDay0>;
-  providerAllowed(state: StoredDay0): boolean;
+  providerAllowed(state: StoredDay0): boolean | Promise<boolean>;
   prepareEvaluation?(): Promise<void>;
   open(): Promise<string>;
   claim(workflow: string, stage: Operation, key: string, timezone: string): Promise<Claim>;
+  authorizeDispatch?(call: Claim): Promise<void>;
   finish(call: Claim, result: Evaluation | Correction | null, error?: string, usage?: { request_id?: string; input_tokens?: number; output_tokens?: number }): Promise<void>;
   choose(workflow: string, key: string, choice: LearnerChoice, timezone: string): Promise<void>;
   reveal(workflow: string, timezone: string): Promise<void>;

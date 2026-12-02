@@ -1,5 +1,7 @@
 # Local Admin AI configuration
 
+Compatibility candidate: see [new private-store runtime and separately authorized transition/bootstrap](Slice_03_Hosted_Compatibility.md). The historical setting/DDL instructions below are retained for recovery context and must not initialize or override the new contract.
+
 Open **http://localhost:3004/admin** after signing in as the existing local owner. The main navigation shows Admin only to that owner. Start/stop the local application with:
 
 ```powershell

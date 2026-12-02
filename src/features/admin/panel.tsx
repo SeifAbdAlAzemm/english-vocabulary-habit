@@ -14,8 +14,8 @@ function PrivacyDetails({ route }: { route: RouteSelection }) {
 }
 export function AIConfigurationPanel({ initial }: { initial: AdminState }) {
   const [state, setState] = useState(initial), [models, setModels] = useState<CatalogModel[]>([]), [search, setSearch] = useState("");
-  const [selected, setSelected] = useState(initial.configuration.route.model), [manual, setManual] = useState("");
-  const [routes, setRoutes] = useState<EligibleRoute[]>([]), [provider, setProvider] = useState(initial.configuration.route.providerSlug);
+  const [selected, setSelected] = useState(initial.configuration.route?.model ?? ""), [manual, setManual] = useState("");
+  const [routes, setRoutes] = useState<EligibleRoute[]>([]), [provider, setProvider] = useState(initial.configuration.route?.providerSlug ?? "");
   const [preview, setPreview] = useState<RouteSelection | null>(null), [ack, setAck] = useState(false), [busy, setBusy] = useState(false), [message, setMessage] = useState("");
   const [limit,setLimit]=useState(String(initial.usage.limit)),[limitMessage,setLimitMessage]=useState("");
   const generation = useRef(0);
@@ -27,12 +27,12 @@ export function AIConfigurationPanel({ initial }: { initial: AdminState }) {
     const current = ++generation.current, epoch = messageEpoch.current;
     if (!model) return;
     const timer = setTimeout(() => { setAck(false); setPreview(null); setRoutes([]); void inspectModel(model).then(r => { if(current !== generation.current) return; setRoutes(r.routes);
-      const route = r.routes.find(r => r.providerSlug === state.configuration.route.providerSlug) ?? r.routes[0];
+      const route = r.routes.find(r => r.providerSlug === state.configuration.route?.providerSlug) ?? r.routes[0];
       if(route) { setProvider(route.providerSlug); setPreview(route); } else if(epoch === messageEpoch.current) setMessage(r.error ?? "No eligible routes.");
     }).catch(() => { if(current === generation.current && epoch === messageEpoch.current) setMessage("Route metadata could not be loaded."); }); }, 350);
     return () => clearTimeout(timer);
-  }, [model, state.configuration.route.providerSlug]);
-  const changedPrivacy = !!preview && privacyToken(preview) !== privacyToken(state.configuration.route);
+  }, [model, state.configuration.route?.providerSlug]);
+  const changedPrivacy = !!preview && privacyToken(preview) !== (state.configuration.route ? privacyToken(state.configuration.route) : "");
   async function save() {
     messageEpoch.current++;
     setBusy(true); setMessage("");
@@ -52,12 +52,12 @@ export function AIConfigurationPanel({ initial }: { initial: AdminState }) {
     }catch{setLimitMessage("Save response unavailable. Refresh to check the persisted limit before retrying.");}finally{setBusy(false);}
   }
   async function reloadUsage(){setBusy(true);try{const next=await refreshUsage();setState(next);setLimit(String(next.usage.limit));setLimitMessage("Usage refreshed. No generation request was made.");}catch{setLimitMessage("Usage could not be refreshed. Reload to retry.");}finally{setBusy(false);}}
-  return <div className="stack"><section className="card stack" aria-label="AI Configuration"><div><span className="eyebrow">ADMINISTRATION</span><h2>AI Configuration</h2></div>
-    <div className="notice stack"><p><strong>Active gateway:</strong> OpenRouter</p><p><strong>Active model:</strong> {state.configuration.route.model}</p>
-      <p><strong>Upstream provider:</strong> {state.configuration.route.upstream} ({state.configuration.route.providerSlug})</p>
+  return <div className="stack"><p role="status">{state.disabled ? "AI is emergency disabled." : state.approved ? "Free-only policy approved; application controls also apply." : "Live AI is not approved. Configuration saves do not enable generation."}</p><section className="card stack" aria-label="AI Configuration"><div><span className="eyebrow">ADMINISTRATION</span><h2>AI Configuration</h2></div>
+    <div className="notice stack"><p><strong>Active gateway:</strong> OpenRouter</p><p><strong>Active model:</strong> {state.configuration.route?.model ?? "Unconfigured"}</p>
+      <p><strong>Upstream provider:</strong> {state.configuration.route?.upstream ?? "Unconfigured"} ({state.configuration.route?.providerSlug})</p>
       <p><strong>Pricing:</strong> Free only · $0 input/output/request · no fallback</p><p><strong>Structured Outputs:</strong> Declared JSON Schema support; local validation is always enforced.</p>
       <p><strong>Requests today:</strong> {state.usage.used} / {state.usage.limit} used · {state.usage.remaining} remaining (UTC).</p></div>
-    <PrivacyDetails route={state.configuration.route}/>
+    {state.configuration.route && <PrivacyDetails route={state.configuration.route}/>}
     {!!(state.active || state.pending) && <p className="notice">Active requests: {state.active}. Accepted assessments still needing correction: {state.pending}. Model changes may be blocked until these finish.</p>}
     <label>Search free models<input value={search} onChange={e=>setSearch(e.target.value)} disabled={busy}/></label>
     <label>Available free model<select aria-label="Available free model" value={selected} onChange={e=>{setSelected(e.target.value);setManual("");}} disabled={busy}>

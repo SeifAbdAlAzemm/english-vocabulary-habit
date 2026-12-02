@@ -27,7 +27,7 @@ test("Day 0 real Auth/API/browser journey on an isolated Slice 03 Supabase stack
   try { await fetch(origin, { signal: AbortSignal.timeout(1000) }); throw new Error("Port 3002 is occupied; refusing to reuse an unknown server."); }
   catch (error) { if (error.message.includes("occupied")) throw error; }
   server = spawn(process.execPath, [resolve("node_modules/next/dist/bin/next"), "dev", "--hostname", "localhost", "--port", "3002"], {
-    env: { ...process.env, ...stack.env }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
+    env: { ...stack.env }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
   });
   server.stdout.on("data", data => logs = (logs + data).slice(-100000)); server.stderr.on("data", data => logs = (logs + data).slice(-100000));
   const deadline = Date.now() + 90000; let ready = false;
@@ -88,7 +88,7 @@ test("Day 0 real Auth/API/browser journey on an isolated Slice 03 Supabase stack
       await expect(p.getByText(/Mock \/ Test Feedback/)).toBeVisible();
       const canonical = await a.client.from("words").select("id,target,first_sentence").single(); assert.ifError(canonical.error);
       assert.equal(canonical.data.target, "Analysis"); assert.equal(canonical.data.first_sentence, "My analysis explains the weekly results.");
-      const policy = JSON.parse((await stack.sql("select coach_private.policy();")).trim());
+      const policy = JSON.parse((await stack.sql(`select coach_private.policy('${a.id}');`)).trim());
       assert.equal(policy.fixture_id, stack.fixtureId); assert.equal(policy.mode, "mock");
       await p.getByRole("button", { name: "Request test feedback", exact: true }).click();
       await expect.poll(async () => (await a.rpc("coach_day0_state", { p_word: canonical.data.id })).transport?.status).toMatch(/accepted|failed/);
@@ -260,12 +260,12 @@ test("Day 0 real Auth/API/browser journey on an isolated Slice 03 Supabase stack
   await t.test("disabled mock policy is explicit and never claims or invokes a provider", async () => {
     const a = await learner(); const w = await a.save(); const { page, context } = await a.page();
     try {
-      await stack.sql("create or replace function coach_private.policy() returns jsonb language sql stable set search_path='' as $$ select '{}'::jsonb $$;");
+      await stack.sql("update coach_private.configuration set mock_enabled=false;");
       const p = await panel(page); await p.getByRole("button", { name: "Request test feedback", exact: true }).click();
       await expect(p.getByText(/Mock feedback is unavailable/)).toBeVisible(); assert.equal(await callCount(a.id), 0);
       assert.equal((await a.rpc("coach_day0_state", { p_word: w.id })).workflow, null);
     } finally {
-      await stack.sql(`create or replace function coach_private.policy() returns jsonb language sql stable set search_path='' as $$ select '${JSON.stringify(stack.policy)}'::jsonb $$;`);
+      await stack.sql(`update coach_private.configuration set mock_enabled=true;`);
       await context.close();
     }
   });

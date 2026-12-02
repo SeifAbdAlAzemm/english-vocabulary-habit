@@ -1,5 +1,7 @@
 # Supabase migration workflow and slice 01 stabilization
 
+Current compatibility candidate: use the [separate transition/bootstrap and verification contract](Slice_03_Hosted_Compatibility.md). The commands below describe historical setup; resetting an existing learner database is prohibited.
+
 The hosted database is fresh. **Nothing has been deployed or verified remotely.** The initial migration was revised before first deployment and renamed to the standard 14-digit timestamp `20261114000100_vertical_slice_01.sql`. Once a migration has been deployed, leave it immutable and add a new migration for subsequent changes. The approved Routine V1.1 and App Requirements V1.0 remain unchanged.
 
 ## What changed

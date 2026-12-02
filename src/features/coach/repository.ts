@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { CoachRepository, Claim, StoredDay0, Workflow, ProductionCheck, Provenance } from "./contracts.ts";
 import { disposableMockAllowed } from "./offline-config.ts";
 import { pilotAllowed, pilotSelected } from "./pilot-runtime.ts";
+import { applicationDisabled, coachTarget, configurationOperation } from "../../lib/supabase/coach-target.ts";
 import { dailyAllowance } from "../admin/store.ts";
 
 function localMockEnvironment(fixture: string | null): boolean {
@@ -63,17 +64,28 @@ export function createCoachRepository(learner: SupabaseClient, owner: string, so
       transport: latest ? { stage: "evaluate", status: latest.status, error_class: latest.error_class } : null,
       independence: check.data as ProductionCheck | null };
   }
-  async function trusted(): Promise<SupabaseClient> {
+  async function trusted(finishing = false): Promise<SupabaseClient> {
     // Recheck the authenticated source and fixture marker before EVERY privileged
     // operation. The RPC also checks the trusted owner against source/workflow/call.
     const state = await load();
-    if (!localMockEnvironment(state.fixture_id) && !pilotAllowed(owner, state.fixture_id)) throw new Error("Approved provider configuration unavailable.");
-    return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.COACH_LOCAL_SERVICE_ROLE_KEY!, {
+    if (!finishing && !await providerAllowed(state)) throw new Error("Approved provider configuration unavailable.");
+    await configurationOperation(owner);
+    const target=coachTarget();
+    return createClient(target.origin, target.credential, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });
   }
+  async function providerAllowed(state:StoredDay0):Promise<boolean>{
+    try {
+      if(applicationDisabled() || !localMockEnvironment(state.fixture_id) && !pilotAllowed(owner,state.fixture_id))return false;
+      const s=await configurationOperation(owner);
+      return !s.emergency_disabled && (localMockEnvironment(state.fixture_id)
+        ? s.runtime_profile==="mock_v1" && s.mock_enabled
+        : s.runtime_profile==="free_v1" && s.live_approved && s.configuration?.route!==null);
+    } catch {return false;}
+  }
   return {
-    load, providerAllowed: state => localMockEnvironment(state.fixture_id) || pilotAllowed(owner, state.fixture_id),
+    load, providerAllowed,
     prepareEvaluation: purpose === "day7" ? async () => {
       if (!(await load()).independence) await rpc(await trusted(), "annotate_production", { p_user: owner, p_attempt: source });
     } : undefined,
@@ -82,8 +94,14 @@ export function createCoachRepository(learner: SupabaseClient, owner: string, so
       if (purpose === "day7" && stage !== "evaluate") throw new Error("Day +7 has no correction stage.");
       return await rpc(await trusted(), "coach_claim", { p_user: owner, p_workflow: workflow, p_stage: stage, p_key: key, p_timezone: timezone }) as Claim;
     },
+    authorizeDispatch: async call => {
+      if(applicationDisabled())throw new Error("Application emergency disable is set.");
+      await trusted();
+      const r=await configurationOperation(owner,"coach_dispatch_check",{p_call:call.call_id,p_token:call.lease_token});
+      if(applicationDisabled() || r?.allowed!==true) throw new Error("Dispatch denied or already consumed.");
+    },
     finish: async (call, result, error, usage = {}) => {
-      await rpc(await trusted(), "coach_finish", { p_user: owner, p_call: call.call_id, p_token: call.lease_token,
+      await rpc(await trusted(true), "coach_finish", { p_user: owner, p_call: call.call_id, p_token: call.lease_token,
         p_result: result, p_error: error ?? null, p_usage: usage });
     },
     choose: async (workflow, key, choice, timezone) => {

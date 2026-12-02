@@ -12,7 +12,14 @@ export async function policy(db, patch = {}) {
   await db.query("reset role");
   // Only test constants are embedded. Never read provider keys or remote config.
   const json = JSON.stringify({ ...mockPolicy, ...patch }).replaceAll("'", "''");
+  if ((await db.query("select to_regclass('coach_private.configuration') is not null ready")).rows[0].ready) {
+    const marker=patch.fixture_id ?? 'coach_m4_00000000000000000000000000000000';
+    await db.query(`insert into coach_private.configuration(owner_id,target_id,environment,target_origin,installation_marker,runtime_profile,mock_enabled,mock_policy)
+      select id,'11111111-1111-4111-8111-111111111111','disposable','http://127.0.0.1:55321',$1,'mock_v1',$2,$3::jsonb from auth.users
+      on conflict(owner_id) do update set mock_enabled=excluded.mock_enabled,mock_policy=excluded.mock_policy`,[marker,patch.enabled!==false && !(patch.mode==="live" && !patch.approved),JSON.stringify({...mockPolicy,...patch})]);
+  } else {
   await db.query(`create or replace function coach_private.policy() returns jsonb language sql stable set search_path='' as $$ select '${json}'::jsonb $$`);
+  }
 }
 export const row = async (db, sql, args = []) => (await db.query(sql, args)).rows[0];
 export async function fixture(db, count = 1, days = 0) {

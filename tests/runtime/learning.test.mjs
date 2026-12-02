@@ -27,7 +27,7 @@ test("complete regular wizard on disposable Auth/API with persisted evidence and
   });
   const probe = createServer(); await new Promise((ok, fail) => { probe.once("error", fail); probe.listen(3002, "localhost", ok); }); await new Promise(ok => probe.close(ok));
   server = spawn(process.execPath, [resolve("node_modules/next/dist/bin/next"), "dev", "--hostname", "localhost", "--port", "3002"], {
-    env: { ...process.env, ...stack.env }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
+    env: { ...stack.env }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"],
   });
   const collect = data => logs = (logs + data).slice(-100000); server.stdout.on("data", collect); server.stderr.on("data", collect);
   let ready = false;
