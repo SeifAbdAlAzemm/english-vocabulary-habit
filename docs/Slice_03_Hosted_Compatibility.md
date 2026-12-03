@@ -1,5 +1,7 @@
 # Slice 03 compatibility candidate — operator contract
 
+> **Operational status — 2 December 2026:** The owner-supplied checkpoint records Hosted migration release, owner bootstrap and functional acceptance as completed. The candidate-era "not executed" headings and release prerequisites below remain historical context, not a current instruction to repeat migration, provisioning or enablement. Hosted is the sole real-use database; the original Local migration/import never executed and its environment remains a protected archive. Current startup and testing boundaries are in the [README](../README.md). This contract's target binding, scoped RPCs and safeguards remain relevant; historical Local procedures are retained for recovery context only. Historical evidence references are preserved, with relocated files recorded by the private maintenance crosswalk. Final verification, Git checkpoint and Slice 03 closure remain separately owned; this notice is not a new database verification or provider authorization.
+
 This candidate supports a local development application connected to an explicitly authorized Supabase target. It is not owner acceptance, Hosted release, public hosting authorization, Local cutover authorization, or approval to generate AI. Historical reports remain historical evidence. No private configuration is distributed here.
 
 ## Implementation and privilege boundary

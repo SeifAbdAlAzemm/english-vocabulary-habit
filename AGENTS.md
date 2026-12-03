@@ -28,3 +28,16 @@ Retain qualifying friction even if it is later fixed or worked around; record th
 Before the final response, run one reporting pass. If candidates remain, from this file's directory run `npx --no-install next internal agent-feedback-instructions` once without piping or truncating its output. Follow its output or error guidance. If a network sandbox blocks it, retry with network access; if it still returns no output, continue normally.
 
 <!-- END:nextjs-agent-feedback -->
+
+## Repository Hygiene and Development Safety
+
+- Keep the repository root focused on application source and essential configuration.
+- Reserve `.env*` filenames for genuine environment configuration and required operational controls. Never use them for test logs, screenshots or verification manifests.
+- Reuse existing ignored output directories for disposable development and verification artifacts.
+- Use unique run directories and non-overwriting output paths. Never overwrite existing historical evidence.
+- Preserve important acceptance, security and recovery evidence in protected storage. Never commit private artifacts or credentials.
+- Keep Hosted real-use configuration isolated from disposable synthetic test environments and the protected original Local archive.
+- Reuse applicable passing evidence and verify only affected behavior unless broader regression is justified.
+- Escalate permission and credential blockers promptly after bounded diagnosis. Do not search for workaround credentials or bypass access restrictions.
+- At the end of each development task, identify newly generated artifacts and recommend their disposition.
+- Do not delete, relocate or consolidate files without the applicable owner approval.

@@ -1,5 +1,7 @@
 # Development runtime fixes
 
+> **Operational status — 2 December 2026:** The fixes and results below are dated implementation history. Current real use is Hosted-backed Next.js on loopback port 3005; see the [current README](../README.md) for the protected operator context. References below to the running original Local stack and `.next-runtime-test` predate the current disposable fixture harness and output configuration. Current authenticated runtime checks create isolated Supabase/Auth fixtures; do not direct synthetic-write tests at Hosted or use the protected original Local archive implicitly. Historical evidence paths remain original references, with relocated files recorded in the private maintenance crosswalk. These notices do not change the recorded results or authorize any test execution.
+
 ## Authenticated prerender error
 
 The reported `Date.now()` error was reproduced with a real signed-in local Supabase learner. Its server path was `Home → requireLearner → createClient → auth.getUser()`. Supabase Auth reads the current time when recovering/loading a session and checking its expiry (`GoTrueClient._recoverAndRefresh` and `GoTrueClient.__loadSession` in the installed `@supabase/auth-js`). With Cache Components and partial prefetching, the preceding cookie read did not exclude all of that Auth work from prerendering.

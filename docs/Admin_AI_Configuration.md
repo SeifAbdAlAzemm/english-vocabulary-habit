@@ -1,5 +1,7 @@
 # Local Admin AI configuration
 
+> **Operational status — 2 December 2026:** Hosted Supabase is now the sole real-use database, with Next.js running locally on port 3005 through the protected operator context described in the [current README](../README.md). Admin uses the private configuration store and scoped RPCs. The original Local startup and DDL procedures below are historical/recovery material; do not run them against the protected Local archive or import its configuration into Hosted. Admin catalog loading and route validation can contact provider metadata APIs, and saves modify configuration. These actions require their applicable authorization. Historical results and paths below remain unchanged; the private maintenance relocation crosswalk records archived evidence locations.
+
 Compatibility candidate: see [new private-store runtime and separately authorized transition/bootstrap](Slice_03_Hosted_Compatibility.md). The historical setting/DDL instructions below are retained for recovery context and must not initialize or override the new contract.
 
 Open **http://localhost:3004/admin** after signing in as the existing local owner. The main navigation shows Admin only to that owner. Start/stop the local application with:
