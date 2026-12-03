@@ -4,9 +4,9 @@ Private Next.js / TypeScript / Supabase application with the Learning Wizard, tw
 
 ## Current development environment
 
-As of the owner-supplied 2 December 2026 checkpoint, Hosted migrations, owner bootstrap and functional acceptance have completed. Final Slice 03 verification, Git checkpoint and closure remain separately owned. Slice 04 is on hold.
+Hosted migrations, owner bootstrap and functional acceptance have completed. The 3 December startup follow-up retains encrypted credentials and simplifies daily operation. Formal Slice 03 closure remains owner-controlled. Slice 04 is on hold.
 
-- Hosted Supabase is the sole database for real application use. Next.js runs locally at **http://localhost:3005**.
+- Hosted Supabase is the sole database for real application use. Next.js runs on loopback at **http://localhost:3000**.
 - The original Local database is a protected historical archive. Do not start it for routine development or transfer its learner data, Auth or configuration to Hosted.
 - Disposable Local test environments contain generated Auth users and synthetic evidence only.
 - Public application hosting and production-mode Coach operation are outside the approved runtime.
@@ -15,24 +15,26 @@ Use the existing installed toolchain and lockfile. The inspected installation us
 
 ## Hosted-backed local operation
 
-The existing operator mechanism supplies a protected process environment from owner-local custody. It contains the public Supabase pair, server-only credential, exact owner/target binding and operational controls. No credential-loading command is distributed in this repository. A fresh terminal must first receive the existing approved operator context; the commands below alone do not reproduce that context.
+`.env.local` is the sole everyday editable configuration. Use the non-secret fields in [.env.example](.env.example): public Supabase pair, exact existing owner/target/origin/installation binding, explicit application enable flag, and the absolute `COACH_CREDENTIAL_MANIFEST` locator. Keep this private file owner-only; identity and custody-location metadata should not enter Git. Copying the template does not provision an owner or enable AI.
 
-From that context, in the repository root:
+The existing owner-only Hosted manifest and DPAPI CurrentUser payload remain encrypted in their approved custody location. The installed **system PowerShell 7** (`Program Files/PowerShell/7/pwsh.exe`), the original Windows owner profile and intact custody files are prerequisites. No password entry, plaintext secret file or execution-policy override is used. The loader verifies owner-only access, checksum and target binding, then passes only the service-role credential and OpenRouter key to the server process. Operator/database/recovery credentials are excluded. Missing credentials, conflicting inherited configuration and test contamination fail closed. There is no legacy pilot fallback.
+
+From the repository root in a normal terminal without inherited test or credential overrides:
 
 ```powershell
-node --experimental-strip-types scripts/coach-hosted-local.mjs start
-node --experimental-strip-types scripts/coach-hosted-local.mjs status
+npm run dev
+node --experimental-strip-types scripts/coach-hosted-local.mjs status --daily
 ```
 
-Use `status` from another terminal supplied with the same context while the foreground launcher is running. It performs a read-only configuration handshake. A separately authorized shutdown uses the retained target PID record:
+Use `status --daily` from another terminal for a read-only configuration handshake. To shut down, use Ctrl+C in the foreground launcher, or the ownership-checked command below. Restart with `npm run dev` after shutdown. An occupied port or live recorded PID causes a startup failure; never kill an unrelated process or delete PID records to bypass it.
 
 ```powershell
-node --experimental-strip-types scripts/coach-hosted-local.mjs stop
+node --experimental-strip-types scripts/coach-hosted-local.mjs stop --daily
 ```
 
 These commands validate the target and configured owner. Startup does not provision, migrate, repair configuration, request provider metadata, grant live approval or generate feedback. The operator-only `disable` action latches application and database controls; it is not ordinary cache cleanup. Never remove disable sentinels or PID records as disposable files.
 
-`.env.local` supplies the browser-visible Supabase URL and publishable key for ordinary Next startup. The trusted launcher instead uses its explicitly supplied environment and suppresses automatic dotenv merging. **`npm run dev` is not equivalent to the current protected Hosted launcher.** Keep the server credential and provider key server-only. The commented fields in [.env.example](.env.example) describe the required binding with disabled defaults; copying that template does not provision an owner or enable AI. Do not merge `.env.pilot.local` or original Local credentials into Hosted configuration.
+The managed child suppresses automatic dotenv merging and retains `.next-hosted-local` and the committed declaration paths. `COACH_LIVE_ENABLED` preserves the existing explicit state; startup never grants database approval or clears either emergency control. Credentials stay out of arguments, diagnostic output and browser bundles. Commands without `--daily` retain the separate operator-supplied process-environment interface for recovery; they do not load the daily file. Do not merge `.env.pilot.local` or original Local credentials into Hosted configuration. Preserve that historical file pending separate protected-archive approval, alongside Local disable controls, operator custody and recovery evidence.
 
 Opening Admin or validating a route can request external provider metadata. Live generation requires the approved database and application controls and explicit learner action. Free-only routing, provider pinning, UTC allowance, no paid fallback and no implicit generation retry remain enforced.
 
@@ -45,7 +47,7 @@ Keep verification environments separate from real learner storage and run resour
 | Unit/database contracts | `npm test` | Synthetic PGlite and fake provider transport |
 | Native concurrency | `npm run test:concurrency` | Temporary native PostgreSQL cluster |
 | Authenticated runtime | `npm run test:runtime` | Generated disposable Supabase/Auth/browser fixtures |
-| Isolated browser acceptance | `node --experimental-strip-types scripts/audit-e2e-local.mjs` | Generated credentials, separate server and unique evidence output |
+| Isolated browser acceptance | `npm run test:e2e` | Existing disposable wrapper: generated credentials, separate port 3004 server and unique evidence output |
 | Offline AI contracts | `npm run eval:offline` | Synthetic software contracts; no educational-quality result |
 | Static checks | `npm run lint`, `npm run typecheck` | Existing installed tooling |
 | Isolated build | `node --experimental-strip-types scripts/verify-compatibility.mjs build` | Sanitized environment and separate generated output; no application deployment |
@@ -55,7 +57,7 @@ The fixed-category `scripts/verify-compatibility.mjs` wrapper also provides sani
 
 **Commands requiring additional care:**
 
-- Default `npm run test:e2e` loads configured environment files and can reuse an existing server. With account credentials, it writes learner workflows. It is not automatically safe for Hosted data; use the isolated browser wrapper for ordinary synthetic verification.
+- Default direct Playwright invocation is deliberately rejected. `npm run test:e2e` supplies a generated isolated config and never reuses the real application. Do not override that boundary with a real account or target.
 - `npm run test:database:local` creates a generated database using the fixed original Local container infrastructure. It is not automatically authorized just because its database name is disposable. Do not use the protected archive as an implicit test target.
 - `scripts/pilot-local.mjs`, `scripts/openrouter-acceptance.mjs` and `scripts/pilot-acceptance.mjs` retain historical Local/recovery context. Acceptance scripts can mutate learner workflows or contact providers; paid acceptance is currently paused. They are not routine regression commands.
 - Never use real Hosted storage for synthetic-write tests. No test command grants migration, provisioning, provider or archive-access authorization.
@@ -66,7 +68,7 @@ Keep source, fixtures, versioned evaluation datasets and historical review packa
 
 Historical evidence relocated during approved maintenance remains in protected owner-local storage. Its private crosswalk preserves original relative paths, metadata and checksums. Historical report paths are historical references, not a promise that those workspace files still exist. The accepted replacement login screenshots do not recover the overwritten originals.
 
-Do not overwrite prior reports. The evaluation CLI's optional `--out` can currently replace an existing file: choose a new output path and verify it is unused. The writer implementation and environment consolidation remain deferred.
+Do not overwrite prior reports. The evaluation CLI's optional `--out` can currently replace an existing file: choose a new output path and verify it is unused. Its writer implementation remains deferred; only the explicitly approved Hosted startup consolidation is in scope.
 
 ## Requirements and operational history
 
