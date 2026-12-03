@@ -14,7 +14,7 @@ export default async function WordsPage({ searchParams }: { searchParams: Promis
   try { words = await loadWords(supabase, user.id); } catch (e) { error = e instanceof Error ? e.message : "Could not load words."; }
   const [history, extra] = await Promise.all([
     supabase.from("review_schedule").select("id,word_id,attempt_id,kind,checkpoint,due_date,completed,completed_date,completion_was_late,recall,actual_date,was_late,first_sentence,evaluation_state").eq("user_id", user.id).order("due_date"),
-    supabase.from("review_attempts").select("id,word_id,actual_date,recall,review_productions(first_sentence)").eq("user_id", user.id).is("scheduled_date", null).order("attempted_at"),
+    supabase.from("review_attempts").select("id,word_id,actual_date,recall,review_productions(first_sentence)").eq("user_id", user.id).is("scheduled_date", null).order("attempted_at").overrideTypes<ExtraReview[], { merge: false }>(),
   ]);
   return <Shell active="words"><div className="page-heading"><div><span className="eyebrow">WORDS YOU’VE WORKED ON</span><h1>My Words</h1><p className="muted">Your meanings, examples, and original sentences. Kept together.</p></div><Link className="button secondary" href="/session">Continue draft →</Link></div>
     {saved === "1" && !error && <p className="success-message" role="status">Your word was saved to Supabase. Reload this page to check it is still here.</p>}
