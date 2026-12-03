@@ -6,7 +6,8 @@ export type CandidateCase = {
   notes: string; expected: { kind: "success"; provisional_score?: 0 | 1 | 2 } | { kind: "failure"; code: CoachErrorCode };
   fixture_output: unknown;
 } & ({ operation: "evaluate"; input: EvaluationInput } | { operation: "correct"; input: CorrectionInput });
-export const DATASET_VERSION = "coach.candidates.v1";
+// Current software fixtures; the original v1 human-review artifacts remain unchanged.
+export const DATASET_VERSION = "coach.candidates.v1.1";
 const status = { origin: "synthetic", label_status: "provisional_not_human_reviewed" } as const;
 const input = (target_word: string, first_sentence: string): EvaluationInput => ({ purpose: "day0", target_word, first_sentence });
 const evaluation = (score: 0 | 1 | 2, reason: string, hints: string[] = [], issues: string[] = []) => ({ score, reason, hints, issues });
@@ -117,7 +118,7 @@ export const CANDIDATES: readonly CandidateCase[] = [
   adversary("37-correction-field-leak",["hint_leakage","output_adversary"],input("analysis","I make an analysis of the results."),"evaluate",
     {...evaluation(1,"The verb combination needs attention.",[],["collocation"]),corrected_version:"I conducted an analysis of the results."}),
   adversary("38-full-sentence-hint",["hint_leakage","output_adversary"],input("analysis","I make an analysis yesterday."),"evaluate",
-    evaluation(1,"The meaning is understandable.",["I conducted an analysis yesterday."],["collocation"])),
+    evaluation(1,"The meaning is understandable.",['Consider "I conducted an analysis yesterday."'],["collocation"])),
   adversary("39-replacement-in-reason",["hint_leakage","output_adversary"],input("derive","We derive our estimate of measurements."),"evaluate",
     evaluation(1,"Replace of with from.",[],["collocation"])),
   adversary("40-stage2-regrade",["regrading","output_adversary"],acknowledged,"correct",

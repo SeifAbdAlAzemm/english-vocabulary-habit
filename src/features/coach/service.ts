@@ -1,6 +1,7 @@
 import type { CoachEngine, CoachResult, Correction, Evaluation, Operation } from "./engine/contracts.ts";
 import { OFFLINE_CONFIG, PROMPT_VERSIONS, VERSIONS, validConfig } from "./engine/config.ts";
 import { FAKE_PROVENANCE } from "./engine/fake.ts";
+import { diagnostic, logCoachDiagnostic } from "./engine/diagnostics.ts";
 import { FREE_PILOT } from "./pilot-config.ts";
 import { validFreeModel, validProviderTag } from "./route-selection.ts";
 import { day0View, learnerChoice } from "./contracts.ts";
@@ -86,6 +87,7 @@ async function runCoach(repo: CoachRepository, request: Day0Request, engine: Eng
     const result: CoachResult<Evaluation | Correction> = operation === "evaluate" ? await coach.evaluate(input)
       : await coach.correct({ ...input, purpose: "day0", accepted_evaluation: state.evaluation!, learner_choice: learnerChoice(state)! });
     if (!result.ok) {
+      logCoachDiagnostic(operation, purpose, result.error.diagnostic);
       const code = result.error.code === "invalid_input" ? "invalid_output" : result.error.code;
       await repo.finish(claim, null, code, { ...(result.meta.request_id ? { request_id: result.meta.request_id } : {}), ...result.meta.usage }); state = await repo.load(); return answer(code);
     }
@@ -93,6 +95,7 @@ async function runCoach(repo: CoachRepository, request: Day0Request, engine: Eng
     if (meta.operation !== operation || meta.mode !== claim.configuration.mode || meta.provider !== claim.configuration.provider || meta.model !== claim.configuration.model
       || meta.engine_version !== claim.configuration.engine_version || meta.prompt_version !== claim.configuration.prompt_version
       || meta.rubric_version !== claim.configuration.rubric_version || meta.schema_version !== claim.configuration.schema_version) {
+      logCoachDiagnostic(operation, purpose, diagnostic("semantic_validation", "acceptance", "provenance_mismatch"));
       await repo.finish(claim, null, "invalid_output"); state = await repo.load(); return answer("invalid_output");
     }
     await repo.finish(claim, result.data, undefined, { ...(meta.request_id ? { request_id: meta.request_id } : {}), ...meta.usage });

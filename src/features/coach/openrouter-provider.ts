@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import type { ChatCompletionCreateParamsNonStreaming, ChatCompletion } from "openai/resources/chat/completions";
 import { ProviderFailure } from "./engine/contracts.ts";
+import { diagnostic, httpDiagnostic, validationDiagnostic } from "./engine/diagnostics.ts";
 import type { CallStructured, ProviderProvenance, StructuredRequest } from "./engine/contracts.ts";
 import { openAIWireSchema } from "./openai-provider.ts";
 import { FREE_PILOT } from "./pilot-config.ts";
@@ -67,18 +68,22 @@ export function createOpenRouterProvider(apiKey: string, transport?: typeof fetc
       // accept a different model/provider or treat that normalization as fallback.
       if (![selection.model, selection.model.replace(/:free$/, "")].includes(response.model)
         || response.provider !== selection.upstream || response.usage?.cost !== undefined && response.usage.cost !== 0)
-        throw new ProviderFailure("invalid_output", provenance);
-      if (!Array.isArray(response.choices) || response.choices.length !== 1) throw new ProviderFailure("invalid_output", provenance);
+        throw new ProviderFailure("invalid_output", provenance, ![selection.model, selection.model.replace(/:free$/, "")].includes(response.model)
+          ? diagnostic("semantic_validation", "provider", "model_mismatch", "$.model") : response.provider !== selection.upstream
+            ? diagnostic("semantic_validation", "provider", "provider_mismatch", "$.provider") : diagnostic("safety_validation", "provider", "nonzero_cost", "$.usage.cost"));
+      if (!Array.isArray(response.choices) || response.choices.length !== 1) throw new ProviderFailure("invalid_output", provenance, diagnostic("schema_validation", "provider", "choice_count", "$.choices"));
       const choice = response.choices[0];
       if (choice.message.refusal || choice.finish_reason === "content_filter") return { status: "refusal", provenance };
       if (choice.finish_reason === "length") return { status: "incomplete", provenance };
       if (choice.finish_reason !== "stop" || typeof choice.message.content !== "string" || choice.message.tool_calls?.length)
-        throw new ProviderFailure("invalid_output", provenance);
+        throw new ProviderFailure("invalid_output", provenance, choice.finish_reason !== "stop"
+          ? diagnostic("semantic_validation", "provider", "finish_reason", "$.choices[0].finish_reason") : typeof choice.message.content !== "string"
+            ? diagnostic("schema_validation", "provider", "message_content", "$.choices[0].message.content") : diagnostic("semantic_validation", "provider", "tool_calls", "$.choices[0].message.tool_calls"));
       const output: unknown = JSON.parse(choice.message.content);
       if (request.operation === "correct" && output && typeof output === "object" && !Array.isArray(output)) {
         const record = output as Record<string, unknown>;
         if (typeof request.schema !== "object" || !Object.keys(request.schema.properties ?? {}).every(key => Object.hasOwn(record, key)))
-          throw new ProviderFailure("invalid_output", provenance);
+          throw new ProviderFailure("invalid_output", provenance, diagnostic("schema_validation", "provider", "required", `$.${typeof request.schema === "object" ? Object.keys(request.schema.properties ?? {}).find(key => !Object.hasOwn(record, key)) ?? "output" : "output"}`));
         for (const field of ["pattern", "alternative"]) if (record[field] === null) delete record[field];
       }
       return { status: "completed", output, provenance };
@@ -96,7 +101,7 @@ export function createOpenRouterProvider(apiKey: string, transport?: typeof fetc
         console.warn("COACH_PROVIDER_FAILURE " + JSON.stringify({ classification: code, provider_code: reason }));
       }
       // No raw SDK messages, bodies or headers cross the engine boundary.
-      throw new ProviderFailure(code, provenance);
+      throw new ProviderFailure(code, provenance, error instanceof OpenAI.APIError ? httpDiagnostic(error.status, error.headers) : validationDiagnostic(error, "provider"));
     }
   };
 }

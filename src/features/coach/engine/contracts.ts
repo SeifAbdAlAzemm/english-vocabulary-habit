@@ -11,7 +11,14 @@ export type Correction = { corrected_version: string; explanation: string; patte
 export const PROVIDER_FAILURES = Object.freeze(["timeout", "rate_limited", "provider_unavailable", "refusal", "incomplete", "invalid_output", "configuration_missing"] as const);
 export type ProviderFailureCode = typeof PROVIDER_FAILURES[number];
 export type CoachErrorCode = ProviderFailureCode | "invalid_input";
-export type CoachError = { code: CoachErrorCode; message: string; retryable: boolean };
+export type FailureDiagnostic = {
+  category: "json_parse" | "schema_validation" | "semantic_validation" | "safety_validation" | "provider";
+  phase: "input" | "reply" | "output" | "provider" | "provenance" | "acceptance";
+  issues: { rule: string; path: string }[];
+  http_status?: number;
+  rate_limit?: { retry_after_seconds?: number; request_limit?: number; remaining_requests?: number; reset_after_seconds?: number };
+};
+export type CoachError = { code: CoachErrorCode; message: string; retryable: boolean; diagnostic?: FailureDiagnostic };
 export type Usage = { input_tokens: number; output_tokens: number };
 // Provider selection is explicit and external to the pure engine.
 export type ProviderProvenance = { mode: "mock" | "live"; provider: string; model: string; request_id?: string; usage?: Usage };
@@ -44,7 +51,8 @@ export class ContractError extends Error {
 export class ProviderFailure extends Error {
   readonly code: ProviderFailureCode;
   readonly provenance?: ProviderProvenance;
-  constructor(code: ProviderFailureCode, provenance?: ProviderProvenance) { super("Structured provider operation failed."); this.name = "ProviderFailure"; this.code = code; this.provenance = provenance; }
+  readonly diagnostic?: FailureDiagnostic;
+  constructor(code: ProviderFailureCode, provenance?: ProviderProvenance, diagnostic?: FailureDiagnostic) { super("Structured provider operation failed."); this.name = "ProviderFailure"; this.code = code; this.provenance = provenance; this.diagnostic = diagnostic; }
 }
 
 function inspect(schema: JsonSchema, value: unknown, path = "$", depth = 0): SchemaIssue[] {
@@ -71,7 +79,7 @@ function inspect(schema: JsonSchema, value: unknown, path = "$", depth = 0): Sch
     const properties = schema.properties ?? {};
     if (schema.additionalProperties === false && Object.keys(record).some(key => !Object.hasOwn(properties, key))) return issue("additionalProperties");
     const missing = (schema.required ?? []).filter(key => !Object.hasOwn(record, key));
-    if (missing.length) return issue("required");
+    if (missing.length) return missing.map(key => ({ path: `${path}.${key}`, rule: "required" }));
     return Object.entries(properties).flatMap(([key, child]) => Object.hasOwn(record, key) ? inspect(child, record[key], `${path}.${key}`, depth + 1) : []);
   }
   return [];

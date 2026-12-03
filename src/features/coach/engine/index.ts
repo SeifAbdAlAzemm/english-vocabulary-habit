@@ -1,5 +1,6 @@
 import { ContractError, PROVIDER_FAILURES, ProviderFailure, correctionSchema, evaluationSchema, provenanceSchema, replySchema } from "./contracts.ts";
-import type { CallMetadata, CallStructured, CoachEngine, CoachError, CoachErrorCode, CoachResult, CorrectionInput, EvaluationInput, Operation, StructuredRequest } from "./contracts.ts";
+import type { CallMetadata, CallStructured, CoachEngine, CoachError, CoachErrorCode, CoachResult, CorrectionInput, EvaluationInput, Operation, StructuredRequest, FailureDiagnostic } from "./contracts.ts";
+import { diagnostic, sanitizeDiagnostic, validationDiagnostic } from "./diagnostics.ts";
 import { OFFLINE_CONFIG, PROMPT_VERSIONS, VERSIONS, validConfig } from "./config.ts";
 import type { EngineConfig } from "./config.ts";
 import { callStructured as unavailableProvider } from "./llm.ts";
@@ -37,10 +38,10 @@ export function createCoachEngine(provider: CallStructured = unavailableProvider
     const started = performance.now();
     const meta: CallMetadata = { operation, engine_version: VERSIONS.engine, prompt_version: PROMPT_VERSIONS[operation], rubric_version: VERSIONS.rubric,
       schema_version: VERSIONS.schema, mode: "unconfigured", provider: null, model: null, provider_attempts: 0, latency_ms: 0 };
-    const fail = (code: CoachErrorCode): CoachResult<T> => ({ ok: false, error: error(code), meta: { ...meta, latency_ms: Math.max(0, performance.now() - started) } });
+    const fail = (code: CoachErrorCode, detail?: FailureDiagnostic): CoachResult<T> => ({ ok: false, error: { ...error(code), ...(detail ? { diagnostic: sanitizeDiagnostic(detail) } : {}) }, meta: { ...meta, latency_ms: Math.max(0, performance.now() - started) } });
     if (!validConfig(config)) return fail("configuration_missing");
     let input: I;
-    try { input = clone(parseInput(raw)); } catch { return fail("invalid_input"); }
+    try { input = clone(parseInput(raw)); } catch (caught) { return fail("invalid_input", validationDiagnostic(caught, "input")); }
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -57,25 +58,25 @@ export function createCoachEngine(provider: CallStructured = unavailableProvider
         new Promise<never>((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new ProviderFailure("timeout")); }, config.timeout_ms); }),
       ]);
       let reply;
-      try { reply = replySchema.parse(rawReply); } catch { return fail("invalid_output"); }
+      try { reply = replySchema.parse(rawReply); } catch (caught) { return fail("invalid_output", validationDiagnostic(caught, "reply")); }
       if (reply.provenance) Object.assign(meta, clone(reply.provenance));
       if (reply.status !== "completed") return fail(reply.status);
       let data: T;
       try {
         let output = reply.output;
         if (typeof output === "string") {
-          if (output.length > config.max_response_characters) return fail("invalid_output");
+          if (output.length > config.max_response_characters) return fail("invalid_output", diagnostic("schema_validation", "output", "response_size", "$.output"));
           output = JSON.parse(output);
         }
         data = clone(parseOutput(output, input));
-        if (JSON.stringify(data).length > config.max_response_characters) return fail("invalid_output");
-      } catch { return fail("invalid_output"); }
+        if (JSON.stringify(data).length > config.max_response_characters) return fail("invalid_output", diagnostic("schema_validation", "output", "response_size", "$.output"));
+      } catch (caught) { return fail("invalid_output", validationDiagnostic(caught, "output")); }
       return { ok: true, data, meta: { ...meta, latency_ms: Math.max(0, performance.now() - started) } };
     } catch (caught) {
       if (caught instanceof ProviderFailure && caught.provenance) {
-        try { Object.assign(meta, clone(provenanceSchema.parse(caught.provenance))); } catch { return fail("invalid_output"); }
+        try { Object.assign(meta, clone(provenanceSchema.parse(caught.provenance))); } catch (invalid) { return fail("invalid_output", validationDiagnostic(invalid, "provenance")); }
       }
-      return fail(controller.signal.aborted ? "timeout" : classify(caught));
+      return fail(controller.signal.aborted ? "timeout" : classify(caught), validationDiagnostic(caught, "provider"));
     }
     finally { if (timer !== undefined) clearTimeout(timer); }
   }

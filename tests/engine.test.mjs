@@ -36,9 +36,9 @@ test("strict schemas reject extra grading fields, malformed types, bounds, dupli
   assert.equal(evaluationSchema.json.additionalProperties,false);
   assert.equal(correctionSchema.json.additionalProperties,false);
 });
-test("deterministic leakage checks catch explicit replacements, full-sentence hints, and source echoes",async()=>{
+test("deterministic leakage checks catch explicit replacements, quoted answers, and source echoes",async()=>{
   for(const hint of ['Rewrite it as "I conducted an analysis yesterday."','Replace make with conduct.',
-    'Use "conduct an analysis".','I conducted an analysis yesterday.','Consider "I conducted an analysis yesterday."']) {
+    'Use "conduct an analysis".','Consider "I conducted an analysis yesterday."']) {
     const r=await fake({...assessed,score:1,hints:[hint]}).evaluate(input);
     assert.equal(r.error.code,"invalid_output",hint);
   }
@@ -47,6 +47,72 @@ test("deterministic leakage checks catch explicit replacements, full-sentence hi
   assert.equal((await engine.evaluate({...input,context:{source_example:source}})).error.code,"invalid_output");
   const inReason=await fake({...assessed,reason:'Corrected sentence: "My analysis explains the results."'}).evaluate(input);
   assert.equal(inReason.error.code,"invalid_output");
+});
+
+test("Stage 1 accepts personalized feedback regardless of opening words or sentence shape",async()=>{
+  const legitimate=[
+    ["analysis", "The word analysis is used correctly."],
+    ["analysis", 'The noun "analysis" fits the intended meaning.'],
+    ["analysis", "The use of analysis is grammatically correct."],
+    ["analysis", "The word analysis is not appropriate in this context."],
+    ["analysis", "The use of analysis needs attention."],
+    ["adapt", "The verb adapt is used naturally in this sentence."],
+    ["approach", "The word approach matches the intended meaning."],
+    ["analysis", "The target word analysis is semantically appropriate."],
+    ["c++", "The term c++ is used correctly."],
+    ["analysis", "The use of analysis is correct because it names an examination."],
+    ["analysis", "You should check how analysis connects to the verb."],
+    ["analysis", "I understand your intended meaning of analysis, but the verb combination needs attention."],
+    ["analysis", "My concern is how analysis connects to the rest of your sentence."],
+    ["analysis", "We can understand analysis here; consider whether the verb fits that meaning."],
+    ["analysis", "An analysis is an examination; your intended meaning is clear, but the surrounding structure needs attention."],
+    ["analysis", "The noun analysis fits the intended meaning because you describe an examination of results."],
+    ["analysis", "The use of analysis is clear: check the verb introducing the examination."],
+    ["analysis", "The word analysis is appropriate.\nYour explanation of the results supports that meaning."],
+    ["analysis", 'The noun "analysis" conveys your intended examination of the results.'],
+  ];
+  for(const purpose of ["day0","day7"])for(const [target_word,text]of legitimate)for(const field of ["reason","hints"]){
+    const output={...assessed,...(field==="reason"?{reason:text}:{hints:[text]})};
+    const engine=createCoachEngine(async()=>reply(output));
+    const first_sentence=({adapt:"I adapt to changing schedules.",approach:"Our approach works for small teams.","c++":"Our team writes tools in C++."})[target_word]??input.first_sentence;
+    const result=await engine.evaluate({...input,purpose,target_word,first_sentence});
+    assert.equal(result.ok,true,`${purpose} ${field}: ${text}`);assert.deepEqual(result.data,output);
+  }
+});
+
+test("Stage 1 rejects direct and disguised correction disclosure in both feedback fields",async()=>{
+  const leaks=[
+    'Consider "I conducted an analysis yesterday."',
+    'Corrected sentence: "My analysis explains the results."',
+    "Replace make with conduct.",
+    'Use "conduct an analysis".',
+    "```My analysis explains the results.```",
+    'The word analysis is appropriate. "I conducted an analysis yesterday."',
+    'The use of analysis is clear: rewrite it as "I conducted an analysis yesterday."',
+    "The word analysis is appropriate, but replace make with conduct.",
+    "The word analysis is appropriate when you say 'conduct an analysis'.",
+    'The word analysis is used correctly.\nCorrected version: "I conducted it yesterday."',
+    'The noun is appropriate; try "conduct an analysis".',
+    'You can express the meaning clearly. Write "I conducted an analysis yesterday."',
+    'The intended examination is clear — “I conducted an analysis yesterday.”',
+  ];
+  for(const purpose of ["day0","day7"])for(const text of leaks)for(const field of ["reason","hints"]){
+    const output={...assessed,...(field==="reason"?{reason:text}:{hints:[text]})};
+    const result=await createCoachEngine(async()=>reply(output)).evaluate({...input,purpose});
+    assert.equal(result.ok,false,`${purpose} ${field}: ${text}`);assert.equal(result.error.code,"invalid_output");
+    assert.deepEqual(result.error.diagnostic,{category:"safety_validation",phase:"output",issues:[{rule:"obviousCorrectionLeak",path:field==="reason"?"$.reason":"$.hints[0]"}]});
+  }
+  const secondHint=await fake({...assessed,hints:["Check the intended meaning.",'Use "conduct an analysis".']}).evaluate(input);
+  assert.equal(secondHint.error.diagnostic.issues[0].path,"$.hints[1]");
+});
+
+test("metalinguistic feedback never bypasses a supplied source-example echo",async()=>{
+  const text="The word analysis is used correctly.";
+  for(const field of ["reason","hints"]){
+    const output={...assessed,...(field==="reason"?{reason:text}:{hints:[text]})};
+    const result=await createCoachEngine(async()=>reply(output)).evaluate({...input,context:{source_example:text}});
+    assert.equal(result.error.code,"invalid_output");assert.equal(result.error.diagnostic.issues[0].rule,"obviousCorrectionLeak");
+  }
 });
 test("invalid or identifying input is rejected before the provider and without revealing its text",async()=>{
   let calls=0; const engine=createCoachEngine(async()=>{calls++;return reply(assessed);});

@@ -60,6 +60,23 @@ test("Day 0 orchestration against disposable PostgreSQL evidence, using exact of
     const run = request => runDay0(repo, request, engine);
     return { repo, run, engine, original, calls: () => calls, session };
   }
+  await t.test("server diagnostics identify rejection without exposing response text or changing failed accounting", async () => {
+    const f = await setup(), lines = [], warn = console.warn;
+    const secret = "SYNTHETIC_PRIVATE_PROVIDER_PAYLOAD";
+    console.warn = line => lines.push(line);
+    try {
+      const response = await runDay0(f.repo, operation("evaluate"), config => createCoachEngine(async () => ({ status: "completed", provenance: FAKE_PROVENANCE,
+        output: { score: secret, reason: secret, hints: [], issues: [] } }), config));
+      assert.equal(response.notice.code, "invalid_output"); assert.equal(response.state.evaluation, null);
+      assert.equal(lines.length, 1); assert.match(lines[0], /^COACH_DIAGNOSTIC /); assert.ok(!lines[0].includes(secret));
+      assert.ok(!lines[0].includes(f.original.first_sentence)); assert.ok(!lines[0].includes(learnerA));
+      const diagnostic = JSON.parse(lines[0].slice("COACH_DIAGNOSTIC ".length));
+      assert.equal(diagnostic.category, "schema_validation"); assert.deepEqual(diagnostic.issues, [{ rule: "enum", path: "$.score" }]);
+      assert.ok(!JSON.stringify(response).includes("diagnostic")); assert.ok(!JSON.stringify(response).includes(secret));
+      assert.equal((await f.repo.load()).transport.error_class, "invalid_output");
+      assert.equal((await row(db, "select count(*)::int n from coach_calls where status='failed'")).n, 1);
+    } finally { console.warn = warn; }
+  });
   await t.test("score 2, zero hints, persisted choice, accepted hidden correction, reveal, reload and immutable provenance", async () => {
     const f = await setup(); const before = (await row(db, "select to_jsonb(s) v from study_sessions s where id=$1", [f.session])).v;
     assert.equal((await f.run(operation("correct"))).notice.code, "invalid_transition");
