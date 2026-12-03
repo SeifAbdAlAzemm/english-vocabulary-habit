@@ -41,7 +41,9 @@
     ".next-compat-test/types/**/*.ts",
     ".next-compat-test/dev/types/**/*.ts",
     ".next-compat-build/types/**/*.ts",
-    ".next-compat-build/dev/types/**/*.ts"
+    ".next-compat-build/dev/types/**/*.ts",
+    ".next-hosted-local/types/**/*.ts",
+    ".next-hosted-local/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"
