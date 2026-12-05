@@ -1,5 +1,17 @@
 @import "tailwindcss";
 
+.progress-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 18px; margin-top: 22px; }
+.progress-value { font-size: 23px; font-weight: 600; }
+.progress-calendar { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; margin: 20px 0; }
+.progress-calendar > div { padding: 10px 4px; text-align: center; background: #f1f3ed; border: 1px solid #d4ded3; border-radius: 8px; }
+.progress-calendar span { display: block; font-size: 11px; }
+.progress-calendar .active-date { background: #dcebd8; border-color: #5c8055; font-weight: 600; }
+.progress-table { overflow-x: auto; margin: 14px 0; }
+.progress-table table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.progress-table th, .progress-table td { text-align: left; padding: 9px; border-bottom: 1px solid #d4ded3; }
+.progress-table caption { text-align: left; margin-bottom: 10px; }
+.progress-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+
 :root { --background: #f7f8f5; --foreground: #1f342d; --green: #285846; --muted: #67756d; --line: #dfe5df; }
 @theme inline { --color-background: var(--background); --color-foreground: var(--foreground); --font-sans: "Segoe UI", Arial, Helvetica, sans-serif; }
 * { box-sizing: border-box; }

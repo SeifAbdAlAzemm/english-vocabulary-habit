@@ -105,7 +105,7 @@ export async function disposableCoachStack(t, { beforeCoachMigration } = {}) {
     create trigger register_test_owner after insert on auth.users for each row execute function coach_private.register_test_owner();`);
   const existing=JSON.parse((await sql("select coalesce(jsonb_agg(id),'[]') from auth.users;")).trim());
   for(const owner of existing)await sql(`select coach_private.provision_configuration('${owner}','${targetId}','disposable','${url}','${fixtureId}','mock_v1');update coach_private.configuration set mock_enabled=true,mock_policy='${policyText}'::jsonb where owner_id='${owner}';`);
-  return {root,fixtureId,targetId,projectId,url,key,adminKey,sql,policy,history,env:{...testEnvironment(),NODE_ENV:"development",COACH_OFFLINE_ONLY:"1",COACH_OFFLINE_FIXTURE_ID:fixtureId,
+  return {root,fixtureId,targetId,projectId,url,key,adminKey,sql,policy,history,lint:async()=>command(["db","lint","--schema","public,coach_private","--fail-on","warning"]),env:{...testEnvironment(),NODE_ENV:"development",COACH_OFFLINE_ONLY:"1",COACH_OFFLINE_FIXTURE_ID:fixtureId,
     COACH_LOCAL_SERVICE_ROLE_KEY:adminKey,COACH_SERVER_SERVICE_ROLE_KEY:adminKey,COACH_TARGET_MODE:"disposable",COACH_TARGET_ID:targetId,
     COACH_EXPECTED_SUPABASE_URL:url,COACH_INSTALLATION_MARKER:fixtureId,NEXT_PUBLIC_SUPABASE_URL:url,NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:key,VOCABULARY_RUNTIME_TEST:"1"}};
 

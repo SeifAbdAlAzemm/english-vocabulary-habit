@@ -31,7 +31,11 @@ export async function saveLearningWord(id: string, version: number, input: unkno
   if (!validSnapshot(id, version, timezone) || !validIntervals(intervals) || typeof exceptional !== "boolean") return { error: "Invalid learning snapshot. Your draft is kept." };
   let word;
   try { word = validateWord(input); } catch { return { error: "Check the required word fields, source URL and independent sentence." }; }
-  const { error } = await supabase.rpc("save_learning_word", { p_session: id, p_version: version, p_word: word, p_intervals: intervals, p_timezone: timezone, p_exceptional: exceptional });
+  const args = { p_session: id, p_version: version, p_word: word, p_intervals: intervals, p_timezone: timezone, p_exceptional: exceptional };
+  let { error } = await supabase.rpc("save_dated_learning_word", args);
+  // Preserve the accepted workflow while the additive schema awaits release.
+  // A missing RPC did not execute a write; other failures never trigger retry.
+  if (error?.code === "PGRST202") ({ error } = await supabase.rpc("save_learning_word", args));
   if (error) return storageError(error.code);
   revalidatePath("/words"); revalidatePath("/");
   return { saved: true, reloadDraft: true };

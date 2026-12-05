@@ -17,7 +17,7 @@ export const identitySchema = `
 `;
 export async function migrationSql(legacy = false) {
   const dir = new URL("../../supabase/migrations/", import.meta.url);
-  const files = (await readdir(dir)).filter(name => name.endsWith(".sql") && (!legacy || !name.startsWith("20261127"))).sort();
+  const files = (await readdir(dir)).filter(name => name.endsWith(".sql") && (!legacy || name < "20261127000000")).sort();
   return (await Promise.all(files.map(name => readFile(new URL(name, dir), "utf8")))).join("\n");
 }
 export function word(target = "analysis") {

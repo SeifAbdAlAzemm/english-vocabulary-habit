@@ -450,4 +450,29 @@ test("real PostgreSQL connections serialize lifecycle and word-limit races", { t
   await admin.query("reset role");
   await admin.query(await readFile("supabase/migrations/20261127000100_slice03_hosted_configuration.sql","utf8"));
   await adminContract(t,{admin,a,b,connect,waitForBlocked});
+  await admin.query("reset role");
+  await admin.query(await readFile("supabase/migrations/20261203000100_slice04_progress.sql","utf8"));
+  await t.test("Slice 04 simultaneous starts preserve exactly one immutable pilot window", async()=>{
+    await fixture(admin,1);
+    await admin.query("reset role");
+    await admin.query("update coach_private.configuration set pilot_activation_enabled=true where owner_id=$1",[learnerA]);
+    await identity(a,learnerA);await identity(b,learnerA);
+    const starts=await Promise.allSettled([a.query("select start_learning_pilot('Africa/Cairo')"),b.query("select start_learning_pilot('America/Los_Angeles')")]);
+    assert.equal(starts.filter(r=>r.status==='fulfilled').length,1);
+    assert.equal(starts.find(r=>r.status==='rejected').reason.code,'23505');
+    await admin.query("reset role");
+    assert.equal((await row(admin,"select count(*)::int n from learning_pilots")).n,1);
+  });
+  await t.test("Slice 04 conflicting adoption/stay submissions serialize and identical retries preserve the date",async()=>{
+    await admin.query("reset role;alter table learning_pilots disable trigger pilot_immutable");
+    await admin.query("update learning_pilots set started_at=clock_timestamp()-interval '20 days',start_date=current_date-20,end_date=current_date-7,cutoff_at=(current_date-6)::timestamptz where user_id=$1",[learnerA]);
+    await admin.query("alter table learning_pilots enable trigger pilot_immutable");
+    await identity(a,learnerA);await identity(b,learnerA);
+    const choices=await Promise.allSettled([a.query("select decide_learning_plan('adopt','UTC',true,true)"),b.query("select decide_learning_plan('stay','UTC',true,true)")]);
+    assert.equal(choices.filter(r=>r.status==='fulfilled').length,1);
+    assert.equal(choices.find(r=>r.status==='rejected').reason.code,'23514');
+    await admin.query("reset role");const chosen=await row(admin,"select * from learning_pilots");
+    await a.query("select decide_learning_plan($1,'America/Los_Angeles',true,true)",[chosen.decision]);
+    assert.deepEqual(await row(admin,"select * from learning_pilots"),chosen);
+  });
 });

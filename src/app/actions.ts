@@ -60,12 +60,14 @@ export async function closeSession(id: string, version: number, payload: Pick<Se
   return { closed: true };
 }
 
-export async function saveWord(id: string, version: number, input: unknown, intervals: unknown) {
+export async function saveWord(id: string, version: number, input: unknown, intervals: unknown, timezone?: string) {
   const { supabase } = await requireLearner();
   if (!isUuid(id) || !Number.isInteger(version) || !validIntervals(intervals)) return { error: "Invalid session timing. Your draft has been kept." };
   let word;
   try { word = validateWord(input); } catch (error) { return { error: error instanceof Error ? error.message : "Check your word details." }; }
-  const { error } = await supabase.rpc("save_session_word", { p_session_id: id, p_version: version, p_word: word, p_intervals: intervals });
+  const args = { p_session_id: id, p_version: version, p_word: word, p_intervals: intervals };
+  let { error } = timezone ? await supabase.rpc("save_dated_session_word", { ...args, p_timezone: timezone }) : await supabase.rpc("save_session_word", args);
+  if (error?.code === "PGRST202" && timezone) ({ error } = await supabase.rpc("save_session_word", args));
   if (error) {
     if (error.code === "23514" && error.message.includes("word count")) return { error: "Your selected word count has been reached. Increase it (up to 3) or close this unfinished session to start another." };
     if (error.code === "55000") return { error: "This session has been closed. Your draft is kept locally; open Session history to view the saved record." };
